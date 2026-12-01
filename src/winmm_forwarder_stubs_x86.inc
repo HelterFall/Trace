@@ -1,3 +1,4 @@
+#pragma message("TRACE: compiling x86 WinMM forwarder stubs")
 extern "C" FARPROC (__cdecl *g_ForwardedWinmmResolver)(unsigned int) = &traceproxy::TraceResolveForwardedWinmm;
 
 extern "C" __declspec(naked) void __cdecl Fwd_mciExecute(void) {
