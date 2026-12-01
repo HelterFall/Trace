@@ -30,6 +30,13 @@ set_target_properties(winmm_proxy PROPERTIES
     CXX_EXTENSIONS OFF
 )
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    target_sources(winmm_proxy PRIVATE
+        src/winmm_proxy_x86.def
+        src/winmm_forwarders.inc
+    )
+endif()
+
 if(MSVC)
     target_compile_options(Trace PRIVATE /W4 /permissive- /utf-8)
     target_compile_options(winmm_proxy PRIVATE /W4 /permissive- /utf-8)
