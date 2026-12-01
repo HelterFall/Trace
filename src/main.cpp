@@ -13,6 +13,8 @@
 #include <atomic>
 #include <cstdint>
 #include <ctime>
+#include <cstdio>
+#include <iterator>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -90,7 +92,8 @@ std::string U64(unsigned long long value) {
     return std::to_string(value);
 }
 
-std::string HexPtr(const void* value) {
+template <typename T>
+std::string HexPtr(T value) {
     std::ostringstream out;
     out << "0x" << std::hex << std::uppercase
         << reinterpret_cast<uintptr_t>(value);
@@ -429,6 +432,9 @@ bool CreateComparisonReport(HWND owner, const std::wstring& ramenPath,
     return true;
 }
 
+struct App;
+void CALLBACK WinEventCallback(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
+
 struct App {
     HWND window = nullptr;
     HWND exeEdit = nullptr;
@@ -573,7 +579,7 @@ struct App {
             Log(L"Предупреждение: WinEvent hooks недоступны; будут записываться отладочные события процесса.");
         }
 
-        debugThread = std::thread(DebugLoop, this);
+        debugThread = std::thread([this] { DebugLoop(); });
         EnableWindow(GetDlgItem(window, ID_START), FALSE);
         EnableWindow(GetDlgItem(window, ID_STOP), TRUE);
         SetStatus(L"Идёт запись…");
@@ -808,10 +814,6 @@ void CALLBACK WinEventCallback(HWINEVENTHOOK, DWORD event, HWND hwnd,
             "null") + "}");
 }
 
-void DebugThreadEntry(App* app) {
-    app->DebugLoop();
-}
-
 void CreateUi(App* app) {
     const DWORD labelStyle = WS_CHILD | WS_VISIBLE;
     const DWORD editStyle = WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL;
@@ -916,11 +918,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         if (wParam) app->Log(L"Процесс игры завершился.");
         return 0;
     case WM_CLOSE:
-        if (app->recording) {
-            app->StopCapture();
-            if (app->debugThread.joinable()) app->debugThread.join();
-            app->FinishOnUi();
-        }
+        if (app->recording) app->StopCapture();
+        if (app->debugThread.joinable() || app->writer) app->FinishOnUi();
         DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
