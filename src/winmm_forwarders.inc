@@ -367,7 +367,7 @@ extern "C" FARPROC __cdecl TraceResolveForwardedWinmm(unsigned int index) {
     extern "C" __declspec(naked) void __cdecl Fwd_##symbol(void) { \
         __asm { \
             push index \
-            call _TraceResolveForwardedWinmm \
+            call TraceResolveForwardedWinmm \
             add esp, 4 \
             test eax, eax \
             jnz resolved \
