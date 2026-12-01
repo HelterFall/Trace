@@ -688,7 +688,7 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
     auto fn = g_realReadFile ? g_realReadFile : ResolveProc<ReadFileFn>(L"kernel32.dll","ReadFile");
     DWORD localRead = 0;
     BOOL result = fn ? fn(handle,buffer,requested,read ? read : &localRead,overlapped) : FALSE;
-    DWORD actual = read ? *read : localRead;
+    DWORD actual = result ? (read ? *read : localRead) : 0;
     if (!path.empty()) {
         if (!overlapped && result) {
             lock_guard<mutex> guard(g_handlesMutex);
@@ -710,29 +710,19 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
 DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) {
     auto fn = g_realSetFilePointer ? g_realSetFilePointer :
         ResolveProc<SetFilePointerFn>(L"kernel32.dll","SetFilePointer");
-    SetLastError(NO_ERROR);
-    const LONG highDistance = high ? *high : 0;
+    const LONG highInput = high ? *high : 0;
     SetLastError(NO_ERROR);
     DWORD result = fn ? fn(handle,low,high,method) : INVALID_SET_FILE_POINTER;
+    const DWORD callError = GetLastError();
     wstring path;
     long long newOffset = -1;
-    if (result != INVALID_SET_FILE_POINTER || GetLastError() == NO_ERROR) {
+    if (result != INVALID_SET_FILE_POINTER || callError == NO_ERROR) {
         lock_guard<mutex> guard(g_handlesMutex);
         auto found = g_fileHandles.find(handle);
         if (found != g_fileHandles.end()) {
             path = found->second.path;
-            unsigned long long value = (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32) | result;
-            if (method == FILE_BEGIN) value = (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32) | result;
-            else if (method == FILE_CURRENT) {
-                const long long delta = (static_cast<long long>(highDistance) << 32) |
-                    static_cast<unsigned long long>(static_cast<DWORD>(low));
-                value = static_cast<unsigned long long>(max<long long>(0, found->second.offset + delta));
-            } else if (method == FILE_END) {
-                LARGE_INTEGER fileSize{};
-                if (GetFileSizeEx(handle, &fileSize)) value = static_cast<unsigned long long>(fileSize.QuadPart);
-                else value = static_cast<unsigned long long>(result) |
-                    (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32);
-            }
+            unsigned long long value = static_cast<unsigned long long>(result);
+            if (high) value |= static_cast<unsigned long long>(static_cast<DWORD>(*high)) << 32;
             found->second.offset = static_cast<long long>(value);
             newOffset = found->second.offset;
         }
@@ -741,12 +731,13 @@ DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) 
         "{\"path\":" + JsonQuote(WideToUtf8(path)) +
         ",\"handle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
         ",\"distanceLow\":" + to_string(low) +
-        ",\"distanceHigh\":" + (high ? to_string(*high) : "null") +
+        ",\"distanceHigh\":" + (high ? to_string(highInput) : "null") +
         ",\"moveMethod\":" + U64(method) +
-        ",\"newOffset\":" + (newOffset >= 0 ? to_string(newOffset) : "null") + "}");
+        ",\"newOffset\":" + (newOffset >= 0 ? to_string(newOffset) : "null") +
+        ",\"success\":" + ((result != INVALID_SET_FILE_POINTER || callError == NO_ERROR) ? "true" : "false") + "}");
+    SetLastError(callError);
     return result;
 }
-
 BOOL WINAPI HookCloseHandle(HANDLE handle) {
     auto fn = g_realCloseHandle ? g_realCloseHandle : ResolveProc<CloseHandleFn>(L"kernel32.dll","CloseHandle");
     BOOL result = fn ? fn(handle) : FALSE;
