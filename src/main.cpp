@@ -37,6 +37,8 @@ constexpr int ID_STOP = 1007;
 constexpr int ID_COMPARE = 1008;
 constexpr int ID_LOG = 1009;
 constexpr int ID_STATUS = 1010;
+constexpr int ID_PROXY = 1011;
+constexpr int ID_BROWSE_PROXY = 1012;
 constexpr size_t MAX_DEBUG_STRING_CHARS = 4096;
 constexpr size_t MAX_TRACE_RECORDS = 100000;
 constexpr unsigned long long MAX_TRACE_BYTES = 512ULL * 1024ULL * 1024ULL;
@@ -440,6 +442,7 @@ struct App {
     HWND exeEdit = nullptr;
     HWND argsEdit = nullptr;
     HWND outEdit = nullptr;
+    HWND proxyEdit = nullptr;
     HWND status = nullptr;
     HWND log = nullptr;
     std::unique_ptr<TraceWriter> writer;
@@ -511,6 +514,35 @@ struct App {
             return false;
         }
 
+        const std::wstring proxySource = Read(proxyEdit);
+        size_t slash = exe.find_last_of(L"\\/");
+        std::wstring workingDirectory = slash == std::wstring::npos ? L"." : exe.substr(0, slash);
+        if (!proxySource.empty()) {
+            if (GetFileAttributesW(proxySource.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                MessageBoxW(window, L"Выбранная proxy DLL не найдена.", L"Trace", MB_ICONERROR);
+                return false;
+            }
+            const std::wstring proxyDestination = workingDirectory + L"\\winmm.dll";
+            wchar_t sourceFull[MAX_PATH * 4]{}, destinationFull[MAX_PATH * 4]{};
+            GetFullPathNameW(proxySource.c_str(), static_cast<DWORD>(std::size(sourceFull)), sourceFull, nullptr);
+            GetFullPathNameW(proxyDestination.c_str(), static_cast<DWORD>(std::size(destinationFull)), destinationFull, nullptr);
+            if (CompareStringOrdinal(sourceFull, -1, destinationFull, -1, TRUE) != CSTR_EQUAL) {
+                if (GetFileAttributesW(proxyDestination.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    MessageBoxW(window,
+                        L"В папке игры уже есть winmm.dll. Trace не будет перезаписывать её.\n"
+                        L"Сделай резервную копию и установи прокси вручную либо выбери папку без существующей DLL.",
+                        L"Trace — proxy DLL", MB_ICONWARNING);
+                    return false;
+                }
+                if (!CopyFileW(proxySource.c_str(), proxyDestination.c_str(), TRUE)) {
+                    const DWORD error = GetLastError();
+                    MessageBoxW(window, (L"Не удалось положить proxy DLL рядом с игрой. Код ошибки: " +
+                        std::to_wstring(error)).c_str(), L"Trace — proxy DLL", MB_ICONERROR);
+                    return false;
+                }
+            }
+        }
+
         writer = std::make_unique<TraceWriter>();
         if (!writer->Open(output)) {
             writer.reset();
@@ -524,8 +556,6 @@ struct App {
         std::vector<wchar_t> mutableCommand(commandLine.begin(), commandLine.end());
         mutableCommand.push_back(L'\0');
 
-        size_t slash = exe.find_last_of(L"\\/");
-        std::wstring workingDirectory = slash == std::wstring::npos ? L"" : exe.substr(0, slash);
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION pi{};
@@ -574,6 +604,13 @@ struct App {
                 "{\"reason\":\"DEBUG_ONLY_THIS_PROCESS launch was rejected; using process/window sampling only\","
                 "\"error\":" + U64(debugCreateError) + "}");
             Log(L"Debug API недоступен; использую ограниченный режим: окно, время CPU и память процесса.");
+        }
+
+        if (!proxySource.empty()) {
+            writer->Emit("native_proxy_deployment_requested",
+                "{\"sourcePath\":" + JsonQuote(ToUtf8(proxySource)) +
+                ",\"destinationPath\":" + JsonQuote(ToUtf8(workingDirectory + L"\\winmm.dll")) +
+                ",\"note\":\"The proxy file is copied next to the game only when that path was previously absent.\"}");
         }
 
         writer->Emit("native_process_created",
@@ -911,18 +948,24 @@ void CreateUi(App* app) {
     CreateWindowW(L"BUTTON", L"Куда сохранить…", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
         570, 87, 112, 25, app->window, reinterpret_cast<HMENU>(ID_BROWSE_OUT), nullptr, nullptr);
 
-    CreateWindowW(L"BUTTON", L"Запустить игру + запись", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        18, 130, 210, 34, app->window, reinterpret_cast<HMENU>(ID_START), nullptr, nullptr);
-    CreateWindowW(L"BUTTON", L"Остановить запись", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED,
-        238, 130, 180, 34, app->window, reinterpret_cast<HMENU>(ID_STOP), nullptr, nullptr);
-    CreateWindowW(L"BUTTON", L"Сравнить с Ramen", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        428, 130, 254, 34, app->window, reinterpret_cast<HMENU>(ID_COMPARE), nullptr, nullptr);
+    CreateWindowW(L"STATIC", L"Proxy winmm.dll", labelStyle, 18, 122, 105, 22, app->window, nullptr, nullptr, nullptr);
+    app->proxyEdit = CreateWindowW(L"EDIT", L"", editStyle, 130, 119, 430, 25, app->window,
+        reinterpret_cast<HMENU>(ID_PROXY), nullptr, nullptr);
+    CreateWindowW(L"BUTTON", L"Выбрать DLL…", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        570, 119, 112, 25, app->window, reinterpret_cast<HMENU>(ID_BROWSE_PROXY), nullptr, nullptr);
 
-    app->status = CreateWindowW(L"STATIC", L"Готово. Выбери EXE игры и запусти запись.",
-        labelStyle, 18, 178, 664, 25, app->window, reinterpret_cast<HMENU>(ID_STATUS), nullptr, nullptr);
+    CreateWindowW(L"BUTTON", L"Запустить игру + запись", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        18, 160, 210, 34, app->window, reinterpret_cast<HMENU>(ID_START), nullptr, nullptr);
+    CreateWindowW(L"BUTTON", L"Остановить запись", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED,
+        238, 160, 180, 34, app->window, reinterpret_cast<HMENU>(ID_STOP), nullptr, nullptr);
+    CreateWindowW(L"BUTTON", L"Сравнить с Ramen", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+        428, 160, 254, 34, app->window, reinterpret_cast<HMENU>(ID_COMPARE), nullptr, nullptr);
+
+    app->status = CreateWindowW(L"STATIC", L"F9/F10 в игре управляют сегментом записи прокси.",
+        labelStyle, 18, 204, 664, 25, app->window, reinterpret_cast<HMENU>(ID_STATUS), nullptr, nullptr);
     app->log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-        18, 207, 664, 250, app->window, reinterpret_cast<HMENU>(ID_LOG), nullptr, nullptr);
+        18, 233, 664, 290, app->window, reinterpret_cast<HMENU>(ID_LOG), nullptr, nullptr);
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -953,6 +996,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
                 const std::wstring output = (dot == std::wstring::npos ? stem : stem.substr(0, dot)) + L"-windows.jsonl";
                 SetWindowTextW(app->outEdit, output.c_str());
             }
+            return 0;
+        }
+        case ID_BROWSE_PROXY: {
+            const std::wstring path = PickOpenFile(hwnd,
+                L"Win32 proxy DLL (*.dll)\0*.dll\0Все файлы (*.*)\0*.*\0\0",
+                L"Выбери winmm proxy DLL");
+            if (!path.empty()) SetWindowTextW(app->proxyEdit, path.c_str());
             return 0;
         }
         case ID_BROWSE_OUT: {
@@ -1028,7 +1078,7 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, wchar_t*, int showCommand) 
 
     HWND window = CreateWindowExW(0, wc.lpszClassName, L"Trace — System-NNN Windows Recorder",
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 720, 510,
+        CW_USEDEFAULT, CW_USEDEFAULT, 720, 580,
         nullptr, nullptr, instance, &app);
     if (!window) {
         MessageBoxW(nullptr, L"Не удалось создать окно Trace.", L"Trace", MB_ICONERROR);
