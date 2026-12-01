@@ -1,0 +1,28 @@
+cmake_minimum_required(VERSION 3.20)
+project(Trace VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT WIN32)
+    message(FATAL_ERROR "Trace is a native Windows application.")
+endif()
+
+add_executable(Trace WIN32 src/main.cpp)
+target_compile_features(Trace PRIVATE cxx_std_17)
+target_compile_definitions(Trace PRIVATE
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _WIN32_WINNT=0x0601
+)
+target_link_libraries(Trace PRIVATE comdlg32 user32 gdi32 shell32 psapi)
+
+if(MSVC)
+    target_compile_options(Trace PRIVATE /W4 /permissive- /utf-8)
+    set_property(TARGET Trace PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+set_target_properties(Trace PROPERTIES
+    OUTPUT_NAME "Trace"
+    CXX_EXTENSIONS OFF
+)
