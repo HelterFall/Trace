@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Trace VERSION 0.1.0 LANGUAGES CXX)
+project(Trace VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT WIN32)
     message(FATAL_ERROR "Trace is a native Windows application.")
@@ -16,9 +16,26 @@ target_compile_definitions(Trace PRIVATE
 )
 target_link_libraries(Trace PRIVATE comdlg32 user32 gdi32 shell32 psapi)
 
+add_library(winmm_proxy SHARED src/winmm_proxy.cpp)
+target_compile_features(winmm_proxy PRIVATE cxx_std_17)
+target_compile_definitions(winmm_proxy PRIVATE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _WIN32_WINNT=0x0601
+)
+target_link_libraries(winmm_proxy PRIVATE user32 gdi32)
+set_target_properties(winmm_proxy PROPERTIES
+    OUTPUT_NAME "winmm"
+    PREFIX ""
+    CXX_EXTENSIONS OFF
+)
+
 if(MSVC)
     target_compile_options(Trace PRIVATE /W4 /permissive- /utf-8)
+    target_compile_options(winmm_proxy PRIVATE /W4 /permissive- /utf-8)
     set_property(TARGET Trace PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    set_property(TARGET winmm_proxy PROPERTY
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
