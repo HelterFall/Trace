@@ -448,6 +448,7 @@ struct App {
     std::atomic<bool> stopRequested{false};
     std::atomic<bool> recording{false};
     DWORD targetPid = 0;
+    bool debugBackendActive = true;
     HWINEVENTHOOK hooks[4]{};
 
     void Log(const std::wstring& text) {
@@ -528,18 +529,29 @@ struct App {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION pi{};
-        const BOOL created = CreateProcessW(
+        BOOL created = CreateProcessW(
             exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
             DEBUG_ONLY_THIS_PROCESS | CREATE_UNICODE_ENVIRONMENT,
             nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
             &startup, &pi);
+        const DWORD debugCreateError = created ? ERROR_SUCCESS : GetLastError();
+        debugBackendActive = created != FALSE;
         if (!created) {
-            const DWORD error = GetLastError();
+            // Wine builds without debugger support can still provide a useful,
+            // lower-fidelity process/window timeline.
+            created = CreateProcessW(
+                exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
+                CREATE_UNICODE_ENVIRONMENT,
+                nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
+                &startup, &pi);
+        }
+        if (!created) {
+            const DWORD fallbackError = GetLastError();
             writer->Close();
             writer.reset();
-            MessageBoxW(window, (L"Не удалось запустить игру через Windows Debug API. Код ошибки: " +
-                std::to_wstring(error) + L"\n\nНа некоторых сборках Wine/Winlator отладочные события могут быть недоступны.")
-                .c_str(), L"Trace", MB_ICONERROR);
+            MessageBoxW(window, (L"Не удалось запустить игру. Ошибка Debug API: " +
+                std::to_wstring(debugCreateError) + L"; ошибка обычного запуска: " +
+                std::to_wstring(fallbackError)).c_str(), L"Trace", MB_ICONERROR);
             return false;
         }
 
@@ -556,6 +568,13 @@ struct App {
             ",\"arguments\":" + JsonQuote(ToUtf8(args)) +
             ",\"processId\":" + U64(targetPid) +
             ",\"note\":\"OS-level observation; not an internal System-NNN command trace\"}");
+        if (!debugBackendActive) {
+            writer->Emit("native_debug_api_unavailable",
+                "{\"reason\":\"DEBUG_ONLY_THIS_PROCESS launch was rejected; using process/window sampling only\","
+                "\"error\":" + U64(debugCreateError) + "}");
+            Log(L"Debug API недоступен; использую ограниченный режим: окно, время CPU и память процесса.");
+        }
+
         writer->Emit("native_process_created",
             "{\"processId\":" + U64(targetPid) +
             ",\"threadId\":" + U64(pi.dwThreadId) +
@@ -596,7 +615,58 @@ struct App {
         stopRequested = true;
     }
 
+    void MonitorWithoutDebugApi() {
+        bool processExited = false;
+        DWORD lastSample = GetTickCount();
+        while (!stopRequested.load()) {
+            const DWORD wait = WaitForSingleObject(process.hProcess, 250);
+            if (wait == WAIT_OBJECT_0) {
+                DWORD exitCode = 0;
+                GetExitCodeProcess(process.hProcess, &exitCode);
+                writer->Emit("native_process_exited",
+                    "{\"processId\":" + U64(targetPid) +
+                    ",\"exitCode\":" + U64(exitCode) +
+                    ",\"captureBackend\":\"process-sampling\"}");
+                processExited = true;
+                break;
+            }
+            if (wait == WAIT_FAILED) {
+                writer->Emit("native_process_wait_error",
+                    "{\"processId\":" + U64(targetPid) +
+                    ",\"error\":" + U64(GetLastError()) + "}");
+                break;
+            }
+            if (GetTickCount() - lastSample >= 1000) {
+                PROCESS_MEMORY_COUNTERS_EX memory{};
+                memory.cb = sizeof(memory);
+                FILETIME creation{}, exit{}, kernel{}, user{};
+                const bool haveMemory = GetProcessMemoryInfo(
+                    process.hProcess, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) != FALSE;
+                const bool haveTimes = GetProcessTimes(process.hProcess, &creation, &exit, &kernel, &user) != FALSE;
+                writer->Emit("native_process_sample",
+                    "{\"processId\":" + U64(targetPid) +
+                    ",\"workingSetBytes\":" + U64(haveMemory ? memory.WorkingSetSize : 0) +
+                    ",\"privateUsageBytes\":" + U64(haveMemory ? memory.PrivateUsage : 0) +
+                    ",\"kernelTime100ns\":" + U64(haveTimes ?
+                        (static_cast<unsigned long long>(kernel.dwHighDateTime) << 32 | kernel.dwLowDateTime) : 0) +
+                    ",\"userTime100ns\":" + U64(haveTimes ?
+                        (static_cast<unsigned long long>(user.dwHighDateTime) << 32 | user.dwLowDateTime) : 0) + "}");
+                lastSample = GetTickCount();
+            }
+        }
+        writer->Emit("trace_recording_stopped",
+            "{\"source\":\"trace_controls\",\"processExited\":" +
+            std::string(processExited ? "true" : "false") +
+            ",\"captureBackend\":\"process-sampling\"}");
+        recording = false;
+        PostMessageW(window, WM_CAPTURE_FINISHED, processExited ? 1 : 0, 0);
+    }
+
     void DebugLoop() {
+        if (!debugBackendActive) {
+            MonitorWithoutDebugApi();
+            return;
+        }
         bool processExited = false;
         bool initialBreakpointConsumed = false;
         DWORD lastSample = GetTickCount();
