@@ -1142,6 +1142,10 @@ DWORD WINAPI WorkerThread(void*) {
 
 } // namespace traceproxy
 
+#if defined(_M_IX86)
+#include "winmm_forwarder_stubs_x86.inc"
+#endif
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         traceproxy::g_module = instance;
