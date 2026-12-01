@@ -1,1 +1,66 @@
 # Trace
+
+**Trace** is a small native Windows recorder for inspecting a System-NNN game running as its original Windows executable, plus an offline side-by-side viewer for Ramen JSONL traces.
+
+The app is built as a Win32 GUI executable with no third-party runtime or package dependencies. CI produces both x86 (Win32) and x64 builds so the appropriate binary can be tried under Winlator/Wine.
+
+## What it records
+
+Trace launches the selected game under the Windows Debug API and writes one JSON object per line:
+
+- process start/exit and exit code;
+- thread creation and exit;
+- DLL/module load and unload;
+- first- and second-chance exceptions (the initial loader breakpoint is consumed; other exceptions are passed back to the process);
+- OutputDebugString messages;
+- window foreground, create/destroy, show/hide, title, position and minimize/dialog events where WinEvent hooks are available;
+- once-per-second working-set/private-memory and CPU-time samples.
+
+The recorder uses a bounded 512 MiB output file. If the cap is reached it writes trace_size_limit_reached and stops appending further records.
+
+## Ramen trace format
+
+The reader accepts the JSONL envelope emitted by SystemNnnDiagnosticLog in Ramen:
+
+    {
+      "timestampUtc": "2026-12-01T12:34:56.789Z",
+      "sequence": 1,
+      "thread": "RamenSceneTraceIO",
+      "event": "compose_frame",
+      "data": {
+        "step": 12,
+        "frameId": 4
+      }
+    }
+
+Trace uses the same top-level field names (timestampUtc, sequence, thread, event, data) so the files can be read by the same JSONL tooling. Its native events are deliberately namespaced as native_*.
+
+## Important compatibility boundary
+
+Ramen's trace is an **in-process semantic trace**: it knows SPT command offsets, scene steps, dialogue text, sprite/layer state, effect IDs and compositor state because those values exist inside the emulator.
+
+This first Windows recorder is an **external process/OS observer**. It cannot infer private System-NNN VM state from an arbitrary closed-source game process. In particular, it does not claim to produce Ramen's commandOffset, dialogue, layers, activeEffects or compose_frame records. It records observable process and window lifecycle events and preserves a Ramen-compatible JSONL envelope.
+
+Exact command-level parity requires a separately validated System-NNN instrumentation adapter (for example, a target-specific hook at the script dispatch and renderer boundaries). That adapter is not fabricated here: offsets, function signatures and memory layouts must be verified for the exact game build before reading them.
+
+## Use
+
+1. Run Trace.exe.
+2. Select the original game's EXE.
+3. Optionally add command-line arguments.
+4. Choose an output JSONL file.
+5. Press **Запустить игру + запись**. The game is launched by Trace and observed from process start.
+6. Press **Остановить запись** to detach the debugger and finish the file. The intent is to leave the game running; actual detach support depends on the Windows/Wine implementation.
+7. Press **Сравнить с Ramen**, select the emulator JSONL and the Windows JSONL, then save the standalone HTML report.
+
+The comparison report normalizes each trace to its own first timestamp and displays both event timelines and per-event counts. It is useful for locating timing/order differences and correlating visible lifecycle events. It is not a semantic diff of SPT commands.
+
+## Winlator notes
+
+Try Trace-win32.exe first for a 32-bit game, and Trace-x64.exe for a 64-bit game. Winlator/Wine versions differ in their implementation of debugger and WinEvent APIs. If process creation with DEBUG_ONLY_THIS_PROCESS is rejected, the recorder cannot observe that process with this backend; the error code is shown in the app.
+
+The capture includes only the process launched directly by Trace (DEBUG_ONLY_THIS_PROCESS); child helper processes are not followed. File-read interception, DirectDraw/DirectSound COM hooks, GPU command capture and SPT interpreter hooks are not part of this initial version.
+
+## Build from source
+
+Use CMake with the Win32 architecture for a 32-bit build, or x64 for a 64-bit build. The GitHub Actions workflow builds and uploads both portable executables.
