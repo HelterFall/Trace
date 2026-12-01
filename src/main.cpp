@@ -563,8 +563,9 @@ struct App {
         writer->Emit("trace_recording_started",
             "{\"source\":\"trace_controls\",\"format\":\"ramen-jsonl-compatible-envelope\"}");
         writer->Emit("trace_metadata",
-            "{\"tool\":\"Trace\",\"version\":\"0.1.0\",\"backend\":\"Win32 Debug API + WinEvent\","
-            "\"targetPath\":" + JsonQuote(ToUtf8(exe)) +
+            "{\"tool\":\"Trace\",\"version\":\"0.1.0\",\"backend\":" +
+            JsonQuote(debugBackendActive ? "Win32 Debug API + WinEvent" : "Process sampling + WinEvent") +
+            ",\"targetPath\":" + JsonQuote(ToUtf8(exe)) +
             ",\"arguments\":" + JsonQuote(ToUtf8(args)) +
             ",\"processId\":" + U64(targetPid) +
             ",\"note\":\"OS-level observation; not an internal System-NNN command trace\"}");
@@ -581,7 +582,7 @@ struct App {
             ",\"imagePath\":" + JsonQuote(ToUtf8(exe)) +
             ",\"workingDirectory\":" + JsonQuote(ToUtf8(workingDirectory)) +
             ",\"arguments\":" + JsonQuote(ToUtf8(args)) +
-            ",\"debugFlags\":\"DEBUG_ONLY_THIS_PROCESS\"}");
+            ",\"captureBackend\":" + JsonQuote(debugBackendActive ? "debug-api" : "process-sampling") + "}");
 
         const DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
         hooks[0] = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
