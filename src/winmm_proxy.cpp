@@ -359,11 +359,21 @@ HMODULE LoadSystemDll(const wchar_t* fileName) {
 HMODULE g_realWinmm = nullptr;
 HMODULE g_realDdraw = nullptr;
 
+HMODULE GetSystemWinmmModule() {
+    static HMODULE systemModule = LoadSystemDll(L"winmm.dll");
+    g_realWinmm = systemModule;
+    return systemModule;
+}
+
 template <typename T>
 T RealWinmm(const char* name) {
-    if (!g_realWinmm) g_realWinmm = LoadSystemDll(L"winmm.dll");
-    return g_realWinmm ? reinterpret_cast<T>(GetProcAddress(g_realWinmm, name)) : nullptr;
+    HMODULE module = GetSystemWinmmModule();
+    return module ? reinterpret_cast<T>(GetProcAddress(module, name)) : nullptr;
 }
+
+#if defined(_M_IX86)
+#include "winmm_forwarders.inc"
+#endif
 
 template <typename T>
 T RealDdraw(const char* name) {
@@ -1050,44 +1060,7 @@ extern "C" MCIERROR WINAPI Trace_mciSendCommandA(MCIDEVICEID id, UINT command, D
     return r;
 }
 
-#if defined(_M_IX86)
-#pragma comment(linker, "/EXPORT:PlaySoundA=_Trace_PlaySoundA@12")
-#pragma comment(linker, "/EXPORT:PlaySoundW=_Trace_PlaySoundW@12")
-#pragma comment(linker, "/EXPORT:mciSendStringA=_Trace_mciSendStringA@16")
-#pragma comment(linker, "/EXPORT:mciSendStringW=_Trace_mciSendStringW@16")
-#pragma comment(linker, "/EXPORT:waveOutOpen=_Trace_waveOutOpen@24")
-#pragma comment(linker, "/EXPORT:waveOutClose=_Trace_waveOutClose@4")
-#pragma comment(linker, "/EXPORT:waveOutPrepareHeader=_Trace_waveOutPrepareHeader@12")
-#pragma comment(linker, "/EXPORT:waveOutUnprepareHeader=_Trace_waveOutUnprepareHeader@12")
-#pragma comment(linker, "/EXPORT:waveOutWrite=_Trace_waveOutWrite@12")
-#pragma comment(linker, "/EXPORT:waveOutPause=_Trace_waveOutPause@4")
-#pragma comment(linker, "/EXPORT:waveOutRestart=_Trace_waveOutRestart@4")
-#pragma comment(linker, "/EXPORT:waveOutReset=_Trace_waveOutReset@4")
-#pragma comment(linker, "/EXPORT:waveOutBreakLoop=_Trace_waveOutBreakLoop@4")
-#pragma comment(linker, "/EXPORT:waveOutGetPosition=_Trace_waveOutGetPosition@12")
-#pragma comment(linker, "/EXPORT:waveOutGetNumDevs=_Trace_waveOutGetNumDevs@0")
-#pragma comment(linker, "/EXPORT:waveOutGetVolume=_Trace_waveOutGetVolume@8")
-#pragma comment(linker, "/EXPORT:waveOutSetVolume=_Trace_waveOutSetVolume@8")
-#pragma comment(linker, "/EXPORT:waveOutGetID=_Trace_waveOutGetID@8")
-#pragma comment(linker, "/EXPORT:waveOutMessage=_Trace_waveOutMessage@16")
-#pragma comment(linker, "/EXPORT:waveOutGetDevCapsA=_Trace_waveOutGetDevCapsA@12")
-#pragma comment(linker, "/EXPORT:waveOutGetDevCapsW=_Trace_waveOutGetDevCapsW@12")
-#pragma comment(linker, "/EXPORT:waveOutGetErrorTextA=_Trace_waveOutGetErrorTextA@12")
-#pragma comment(linker, "/EXPORT:waveOutGetErrorTextW=_Trace_waveOutGetErrorTextW@12")
-#pragma comment(linker, "/EXPORT:waveOutGetPitch=_Trace_waveOutGetPitch@8")
-#pragma comment(linker, "/EXPORT:waveOutSetPitch=_Trace_waveOutSetPitch@8")
-#pragma comment(linker, "/EXPORT:waveOutGetPlaybackRate=_Trace_waveOutGetPlaybackRate@8")
-#pragma comment(linker, "/EXPORT:waveOutSetPlaybackRate=_Trace_waveOutSetPlaybackRate@8")
-
-#pragma comment(linker, "/EXPORT:timeGetTime=_Trace_timeGetTime@0")
-#pragma comment(linker, "/EXPORT:timeBeginPeriod=_Trace_timeBeginPeriod@4")
-#pragma comment(linker, "/EXPORT:timeEndPeriod=_Trace_timeEndPeriod@4")
-#pragma comment(linker, "/EXPORT:timeGetDevCaps=_Trace_timeGetDevCaps@8")
-#pragma comment(linker, "/EXPORT:timeSetEvent=_Trace_timeSetEvent@20")
-#pragma comment(linker, "/EXPORT:timeKillEvent=_Trace_timeKillEvent@4")
-#pragma comment(linker, "/EXPORT:sndPlaySoundA=_Trace_sndPlaySoundA@8")
-#pragma comment(linker, "/EXPORT:mciSendCommandA=_Trace_mciSendCommandA@16")
-#elif defined(_M_X64)
+#if defined(_M_X64)
 #pragma comment(linker, "/EXPORT:PlaySoundA=Trace_PlaySoundA")
 #pragma comment(linker, "/EXPORT:PlaySoundW=Trace_PlaySoundW")
 #pragma comment(linker, "/EXPORT:mciSendStringA=Trace_mciSendStringA")
