@@ -32,10 +32,32 @@ jobs:
         if: failure() && matrix.arch == 'Win32'
         shell: pwsh
         run: |
+          $dumpbin = Get-ChildItem 'C:\Program Files\Microsoft Visual Studio' -Recurse -Filter dumpbin.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\Hostx64\\x86\\dumpbin.exe
+
+      - name: Verify all x86 WinMM exports
+        if: matrix.arch == 'Win32'
+        run: build/Release/verify_winmm_exports.exe build/Release/winmm.dll src/winmm_proxy_x86.def
+
+
+      - name: Stage config beside binaries
+        run: Copy-Item trace.ini build/Release/trace.ini
+
+      - name: Upload recorder and in-process proxy
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trace-${{ matrix.arch }}
+          path: |
+            build/Release/Trace.exe
+            build/Release/winmm.dll
+            build/Release/trace.ini
+          if-no-files-found: error
+ } | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe was not found in the Visual Studio installation.' }
           $objects = Get-ChildItem build -Recurse -Filter '*winmm_proxy*.obj'
           $objects | ForEach-Object {
             Write-Host "OBJECT: $($_.FullName)"
-            & dumpbin /symbols $_.FullName | Select-String 'Fwd_|TraceResolveForwardedWinmm' | Select-Object -First 40
+            & $dumpbin.FullName /symbols $_.FullName | Select-String 'Fwd_|TraceResolveForwardedWinmm' | Select-Object -First 80
           }
 
       - name: Verify all x86 WinMM exports
