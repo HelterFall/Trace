@@ -382,6 +382,12 @@ using WaveOutPrepareFn = MMRESULT(WINAPI*)(HWAVEOUT, LPWAVEHDR, UINT);
 using WaveOutWriteFn = MMRESULT(WINAPI*)(HWAVEOUT, LPWAVEHDR, UINT);
 using WaveOutSimpleFn = MMRESULT(WINAPI*)(HWAVEOUT);
 using WaveOutGetPositionFn = MMRESULT(WINAPI*)(HWAVEOUT, LPMMTIME, UINT);
+using WaveOutGetDevCapsAFn = MMRESULT(WINAPI*)(UINT_PTR, LPWAVEOUTCAPSA, UINT);
+using WaveOutGetDevCapsWFn = MMRESULT(WINAPI*)(UINT_PTR, LPWAVEOUTCAPSW, UINT);
+using WaveOutGetErrorTextAFn = MMRESULT(WINAPI*)(MMRESULT, LPSTR, UINT);
+using WaveOutGetErrorTextWFn = MMRESULT(WINAPI*)(MMRESULT, LPWSTR, UINT);
+using WaveOutGetDWORDFn = MMRESULT(WINAPI*)(HWAVEOUT, LPDWORD);
+using WaveOutSetDWORDFn = MMRESULT(WINAPI*)(HWAVEOUT, DWORD);
 
 BOOL WINAPI HookPlaySoundA(LPCSTR name, HMODULE module, DWORD flags);
 MCIERROR WINAPI HookMciSendStringA(LPCSTR command, LPSTR result, UINT resultLength, HWND callback);
@@ -396,6 +402,14 @@ MMRESULT WINAPI HookWaveOutRestart(HWAVEOUT out);
 MMRESULT WINAPI HookWaveOutReset(HWAVEOUT out);
 MMRESULT WINAPI HookWaveOutBreakLoop(HWAVEOUT out);
 MMRESULT WINAPI HookWaveOutGetPosition(HWAVEOUT out, LPMMTIME time, UINT size);
+MMRESULT WINAPI HookWaveOutGetDevCapsA(UINT_PTR device, LPWAVEOUTCAPSA caps, UINT size);
+MMRESULT WINAPI HookWaveOutGetDevCapsW(UINT_PTR device, LPWAVEOUTCAPSW caps, UINT size);
+MMRESULT WINAPI HookWaveOutGetErrorTextA(MMRESULT error, LPSTR text, UINT size);
+MMRESULT WINAPI HookWaveOutGetErrorTextW(MMRESULT error, LPWSTR text, UINT size);
+MMRESULT WINAPI HookWaveOutGetPitch(HWAVEOUT out, LPDWORD pitch);
+MMRESULT WINAPI HookWaveOutSetPitch(HWAVEOUT out, DWORD pitch);
+MMRESULT WINAPI HookWaveOutGetPlaybackRate(HWAVEOUT out, LPDWORD rate);
+MMRESULT WINAPI HookWaveOutSetPlaybackRate(HWAVEOUT out, DWORD rate);
 BOOL WINAPI HookBitBlt(HDC,int,int,int,int,HDC,int,int,DWORD);
 BOOL WINAPI HookStretchBlt(HDC,int,int,int,int,HDC,int,int,int,int,DWORD);
 int WINAPI HookStretchDIBits(HDC,int,int,int,int,int,int,int,int,const VOID*,const BITMAPINFO*,UINT,DWORD);
@@ -439,6 +453,14 @@ void* HookByName(const char* name) {
     if (strcmp(name, "waveOutReset") == 0) return reinterpret_cast<void*>(HookWaveOutReset);
     if (strcmp(name, "waveOutBreakLoop") == 0) return reinterpret_cast<void*>(HookWaveOutBreakLoop);
     if (strcmp(name, "waveOutGetPosition") == 0) return reinterpret_cast<void*>(HookWaveOutGetPosition);
+    if (strcmp(name, "waveOutGetDevCapsA") == 0) return reinterpret_cast<void*>(HookWaveOutGetDevCapsA);
+    if (strcmp(name, "waveOutGetDevCapsW") == 0) return reinterpret_cast<void*>(HookWaveOutGetDevCapsW);
+    if (strcmp(name, "waveOutGetErrorTextA") == 0) return reinterpret_cast<void*>(HookWaveOutGetErrorTextA);
+    if (strcmp(name, "waveOutGetErrorTextW") == 0) return reinterpret_cast<void*>(HookWaveOutGetErrorTextW);
+    if (strcmp(name, "waveOutGetPitch") == 0) return reinterpret_cast<void*>(HookWaveOutGetPitch);
+    if (strcmp(name, "waveOutSetPitch") == 0) return reinterpret_cast<void*>(HookWaveOutSetPitch);
+    if (strcmp(name, "waveOutGetPlaybackRate") == 0) return reinterpret_cast<void*>(HookWaveOutGetPlaybackRate);
+    if (strcmp(name, "waveOutSetPlaybackRate") == 0) return reinterpret_cast<void*>(HookWaveOutSetPlaybackRate);
     return nullptr;
 }
 
@@ -869,6 +891,76 @@ MMRESULT WINAPI HookWaveOutGetPosition(HWAVEOUT out,LPMMTIME time,UINT size) {
     return result;
 }
 
+
+MMRESULT WINAPI HookWaveOutGetDevCapsA(UINT_PTR device,LPWAVEOUTCAPSA caps,UINT size) {
+    auto fn = RealWinmm<WaveOutGetDevCapsAFn>("waveOutGetDevCapsA");
+    MMRESULT result = fn ? fn(device,caps,size) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_device_caps",
+        "{\"device\":" + U64(device) + ",\"manufacturerId\":" + U64(caps ? caps->wMid : 0) +
+        ",\"productId\":" + U64(caps ? caps->wPid : 0) + ",\"channels\":" + U64(caps ? caps->wChannels : 0) +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutGetDevCapsW(UINT_PTR device,LPWAVEOUTCAPSW caps,UINT size) {
+    auto fn = RealWinmm<WaveOutGetDevCapsWFn>("waveOutGetDevCapsW");
+    MMRESULT result = fn ? fn(device,caps,size) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_device_caps",
+        "{\"device\":" + U64(device) + ",\"manufacturerId\":" + U64(caps ? caps->wMid : 0) +
+        ",\"productId\":" + U64(caps ? caps->wPid : 0) + ",\"channels\":" + U64(caps ? caps->wChannels : 0) +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutGetErrorTextA(MMRESULT error,LPSTR text,UINT size) {
+    auto fn = RealWinmm<WaveOutGetErrorTextAFn>("waveOutGetErrorTextA");
+    MMRESULT result = fn ? fn(error,text,size) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_error_text",
+        "{\"errorCode\":" + U64(error) + ",\"text\":" + (text ? JsonQuote(AnsiToUtf8(text)) : "null") +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutGetErrorTextW(MMRESULT error,LPWSTR text,UINT size) {
+    auto fn = RealWinmm<WaveOutGetErrorTextWFn>("waveOutGetErrorTextW");
+    MMRESULT result = fn ? fn(error,text,size) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_error_text",
+        "{\"errorCode\":" + U64(error) + ",\"text\":" + (text ? JsonQuote(WideToUtf8(text)) : "null") +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutGetPitch(HWAVEOUT out,LPDWORD pitch) {
+    auto fn = RealWinmm<WaveOutGetDWORDFn>("waveOutGetPitch");
+    MMRESULT result = fn ? fn(out,pitch) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_get_pitch",
+        "{\"waveHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(out))) +
+        ",\"pitch\":" + U64(result == MMSYSERR_NOERROR && pitch ? *pitch : 0) +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutSetPitch(HWAVEOUT out,DWORD pitch) {
+    auto fn = RealWinmm<WaveOutSetDWORDFn>("waveOutSetPitch");
+    MMRESULT result = fn ? fn(out,pitch) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_set_pitch",
+        "{\"waveHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(out))) +
+        ",\"pitch\":" + U64(pitch) + ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutGetPlaybackRate(HWAVEOUT out,LPDWORD rate) {
+    auto fn = RealWinmm<WaveOutGetDWORDFn>("waveOutGetPlaybackRate");
+    MMRESULT result = fn ? fn(out,rate) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_get_playback_rate",
+        "{\"waveHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(out))) +
+        ",\"rate\":" + U64(result == MMSYSERR_NOERROR && rate ? *rate : 0) +
+        ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+MMRESULT WINAPI HookWaveOutSetPlaybackRate(HWAVEOUT out,DWORD rate) {
+    auto fn = RealWinmm<WaveOutSetDWORDFn>("waveOutSetPlaybackRate");
+    MMRESULT result = fn ? fn(out,rate) : MMSYSERR_ERROR;
+    if (g_captureAudio) Emit("audio_waveout_set_playback_rate",
+        "{\"waveHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(out))) +
+        ",\"rate\":" + U64(rate) + ",\"resultCode\":" + U64(result) + "}");
+    return result;
+}
+
 // Exported proxy entry points. The original WinMM is loaded by absolute system path.
 extern "C" BOOL WINAPI Trace_PlaySoundA(LPCSTR s, HMODULE m, DWORD f) { return HookPlaySoundA(s,m,f); }
 extern "C" BOOL WINAPI Trace_PlaySoundW(LPCWSTR s, HMODULE m, DWORD f) {
@@ -903,6 +995,15 @@ extern "C" MMRESULT WINAPI Trace_waveOutGetID(HWAVEOUT o, LPUINT id) {
 extern "C" MMRESULT WINAPI Trace_waveOutMessage(HWAVEOUT o, UINT msg, DWORD_PTR a1, DWORD_PTR a2) {
     using Fn=MMRESULT(WINAPI*)(HWAVEOUT,UINT,DWORD_PTR,DWORD_PTR); auto fn=RealWinmm<Fn>("waveOutMessage"); return fn?fn(o,msg,a1,a2):MMSYSERR_ERROR;
 }
+extern "C" MMRESULT WINAPI Trace_waveOutGetDevCapsA(UINT_PTR d,LPWAVEOUTCAPSA c,UINT s) { return HookWaveOutGetDevCapsA(d,c,s); }
+extern "C" MMRESULT WINAPI Trace_waveOutGetDevCapsW(UINT_PTR d,LPWAVEOUTCAPSW c,UINT s) { return HookWaveOutGetDevCapsW(d,c,s); }
+extern "C" MMRESULT WINAPI Trace_waveOutGetErrorTextA(MMRESULT e,LPSTR t,UINT s) { return HookWaveOutGetErrorTextA(e,t,s); }
+extern "C" MMRESULT WINAPI Trace_waveOutGetErrorTextW(MMRESULT e,LPWSTR t,UINT s) { return HookWaveOutGetErrorTextW(e,t,s); }
+extern "C" MMRESULT WINAPI Trace_waveOutGetPitch(HWAVEOUT o,LPDWORD p) { return HookWaveOutGetPitch(o,p); }
+extern "C" MMRESULT WINAPI Trace_waveOutSetPitch(HWAVEOUT o,DWORD p) { return HookWaveOutSetPitch(o,p); }
+extern "C" MMRESULT WINAPI Trace_waveOutGetPlaybackRate(HWAVEOUT o,LPDWORD r) { return HookWaveOutGetPlaybackRate(o,r); }
+extern "C" MMRESULT WINAPI Trace_waveOutSetPlaybackRate(HWAVEOUT o,DWORD r) { return HookWaveOutSetPlaybackRate(o,r); }
+
 extern "C" DWORD WINAPI Trace_timeGetTime() {
     using Fn=DWORD(WINAPI*)(); auto fn=RealWinmm<Fn>("timeGetTime"); return fn?fn():GetTickCount();
 }
@@ -955,6 +1056,15 @@ extern "C" MCIERROR WINAPI Trace_mciSendCommandA(MCIDEVICEID id, UINT command, D
 #pragma comment(linker, "/EXPORT:waveOutSetVolume=_Trace_waveOutSetVolume@8")
 #pragma comment(linker, "/EXPORT:waveOutGetID=_Trace_waveOutGetID@8")
 #pragma comment(linker, "/EXPORT:waveOutMessage=_Trace_waveOutMessage@16")
+#pragma comment(linker, "/EXPORT:waveOutGetDevCapsA=_Trace_waveOutGetDevCapsA@12")
+#pragma comment(linker, "/EXPORT:waveOutGetDevCapsW=_Trace_waveOutGetDevCapsW@12")
+#pragma comment(linker, "/EXPORT:waveOutGetErrorTextA=_Trace_waveOutGetErrorTextA@12")
+#pragma comment(linker, "/EXPORT:waveOutGetErrorTextW=_Trace_waveOutGetErrorTextW@12")
+#pragma comment(linker, "/EXPORT:waveOutGetPitch=_Trace_waveOutGetPitch@8")
+#pragma comment(linker, "/EXPORT:waveOutSetPitch=_Trace_waveOutSetPitch@8")
+#pragma comment(linker, "/EXPORT:waveOutGetPlaybackRate=_Trace_waveOutGetPlaybackRate@8")
+#pragma comment(linker, "/EXPORT:waveOutSetPlaybackRate=_Trace_waveOutSetPlaybackRate@8")
+
 #pragma comment(linker, "/EXPORT:timeGetTime=_Trace_timeGetTime@0")
 #pragma comment(linker, "/EXPORT:timeBeginPeriod=_Trace_timeBeginPeriod@4")
 #pragma comment(linker, "/EXPORT:timeEndPeriod=_Trace_timeEndPeriod@4")
@@ -983,6 +1093,15 @@ extern "C" MCIERROR WINAPI Trace_mciSendCommandA(MCIDEVICEID id, UINT command, D
 #pragma comment(linker, "/EXPORT:waveOutSetVolume=Trace_waveOutSetVolume")
 #pragma comment(linker, "/EXPORT:waveOutGetID=Trace_waveOutGetID")
 #pragma comment(linker, "/EXPORT:waveOutMessage=Trace_waveOutMessage")
+#pragma comment(linker, "/EXPORT:waveOutGetDevCapsA=Trace_waveOutGetDevCapsA")
+#pragma comment(linker, "/EXPORT:waveOutGetDevCapsW=Trace_waveOutGetDevCapsW")
+#pragma comment(linker, "/EXPORT:waveOutGetErrorTextA=Trace_waveOutGetErrorTextA")
+#pragma comment(linker, "/EXPORT:waveOutGetErrorTextW=Trace_waveOutGetErrorTextW")
+#pragma comment(linker, "/EXPORT:waveOutGetPitch=Trace_waveOutGetPitch")
+#pragma comment(linker, "/EXPORT:waveOutSetPitch=Trace_waveOutSetPitch")
+#pragma comment(linker, "/EXPORT:waveOutGetPlaybackRate=Trace_waveOutGetPlaybackRate")
+#pragma comment(linker, "/EXPORT:waveOutSetPlaybackRate=Trace_waveOutSetPlaybackRate")
+
 #pragma comment(linker, "/EXPORT:timeGetTime=Trace_timeGetTime")
 #pragma comment(linker, "/EXPORT:timeBeginPeriod=Trace_timeBeginPeriod")
 #pragma comment(linker, "/EXPORT:timeEndPeriod=Trace_timeEndPeriod")
