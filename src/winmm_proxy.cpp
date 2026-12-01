@@ -768,11 +768,14 @@ HRESULT WINAPI HookDirectDrawCreate(GUID* guid,LPDIRECTDRAW* out,IUnknown* outer
 }
 
 BOOL WINAPI HookPlaySoundA(LPCSTR name,HMODULE module,DWORD flags) {
-    string sound = AnsiToUtf8(name);
+    const bool integerResource = name && (flags & SND_RESOURCE) &&
+        reinterpret_cast<uintptr_t>(name) <= 0xffff;
+    string sound = (name && !integerResource) ? AnsiToUtf8(name) : string();
     auto fn = RealWinmm<PlaySoundAFn>("PlaySoundA");
     BOOL result = fn ? fn(name,module,flags) : FALSE;
     if (g_captureAudio) Emit("audio_playsound",
-        "{\"resource\":" + (name ? JsonQuote(sound) : "null") +
+        "{\"resource\":" + (integerResource ? "null" : (name ? JsonQuote(sound) : "null")) +
+        ",\"resourceId\":" + (integerResource ? U64(reinterpret_cast<uintptr_t>(name)) : "null") +
         ",\"flags\":" + JsonQuote(Hex(flags)) + ",\"success\":" + (result?"true":"false") + "}");
     return result;
 }
@@ -800,7 +803,7 @@ MMRESULT WINAPI HookWaveOutOpen(LPHWAVEOUT out,UINT device,LPCWAVEFORMATEX forma
         ",\"bitsPerSample\":" + U64(format ? format->wBitsPerSample : 0) +
         ",\"formatTag\":" + U64(format ? format->wFormatTag : 0) +
         ",\"flags\":" + JsonQuote(Hex(flags)) +
-        ",\"waveHandle\":" + (out && *out ? JsonQuote(Hex(reinterpret_cast<uintptr_t>(*out))) : "null") +
+        ",\"waveHandle\":" + (result == MMSYSERR_NOERROR && out && *out ? JsonQuote(Hex(reinterpret_cast<uintptr_t>(*out))) : "null") +
         ",\"resultCode\":" + U64(result) + "}");
     return result;
 }
@@ -877,7 +880,7 @@ MMRESULT WINAPI HookWaveOutGetPosition(HWAVEOUT out,LPMMTIME time,UINT size) {
     MMRESULT result = fn ? fn(out,time,size) : MMSYSERR_ERROR;
     if (g_captureAudio) Emit("audio_waveout_position",
         "{\"waveHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(out))) +
-        ",\"timeType\":" + U64(time ? time->wType : 0) +
+        ",\"timeType\":" + U64(result == MMSYSERR_NOERROR && time ? time->wType : 0) +
         ",\"resultCode\":" + U64(result) + "}");
     return result;
 }
@@ -905,7 +908,7 @@ MMRESULT WINAPI HookWaveOutGetErrorTextA(MMRESULT error,LPSTR text,UINT size) {
     auto fn = RealWinmm<WaveOutGetErrorTextAFn>("waveOutGetErrorTextA");
     MMRESULT result = fn ? fn(error,text,size) : MMSYSERR_ERROR;
     if (g_captureAudio) Emit("audio_waveout_error_text",
-        "{\"errorCode\":" + U64(error) + ",\"text\":" + (text ? JsonQuote(AnsiToUtf8(text)) : "null") +
+        "{\"errorCode\":" + U64(error) + ",\"text\":" + (result == MMSYSERR_NOERROR && text ? JsonQuote(AnsiToUtf8(text)) : "null") +
         ",\"resultCode\":" + U64(result) + "}");
     return result;
 }
@@ -913,7 +916,7 @@ MMRESULT WINAPI HookWaveOutGetErrorTextW(MMRESULT error,LPWSTR text,UINT size) {
     auto fn = RealWinmm<WaveOutGetErrorTextWFn>("waveOutGetErrorTextW");
     MMRESULT result = fn ? fn(error,text,size) : MMSYSERR_ERROR;
     if (g_captureAudio) Emit("audio_waveout_error_text",
-        "{\"errorCode\":" + U64(error) + ",\"text\":" + (text ? JsonQuote(WideToUtf8(text)) : "null") +
+        "{\"errorCode\":" + U64(error) + ",\"text\":" + (result == MMSYSERR_NOERROR && text ? JsonQuote(WideToUtf8(text)) : "null") +
         ",\"resultCode\":" + U64(result) + "}");
     return result;
 }
