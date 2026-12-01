@@ -17,7 +17,8 @@ This envelope matches the outer structure written by Ramen's SystemNnnDiagnostic
 ## Recorder event families
 
 - trace_recording_started, trace_recording_stopped, trace_metadata
-- native_process_created, native_process_exited, native_process_sample
+- native_process_created, native_process_exited, native_process_sample, native_process_wait_error
+- native_debug_api_unavailable (reduced-fidelity fallback mode)
 - native_debug_process_event, native_debug_event, native_debug_wait_error
 - native_thread_created, native_thread_exited
 - native_module_loaded, native_module_unloaded
