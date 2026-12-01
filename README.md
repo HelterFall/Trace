@@ -57,9 +57,11 @@ The comparison report normalizes each trace to its own first timestamp and displ
 
 ## Winlator notes
 
-Try Trace-win32.exe first for a 32-bit game, and Trace-x64.exe for a 64-bit game. Winlator/Wine versions differ in their implementation of debugger and WinEvent APIs. If process creation with DEBUG_ONLY_THIS_PROCESS is rejected, the recorder cannot observe that process with this backend; the error code is shown in the app.
+Try Trace-win32.exe first for a 32-bit game, and Trace-x64.exe for a 64-bit game. Winlator/Wine versions differ in their implementation of debugger and WinEvent APIs.
 
-The capture includes only the process launched directly by Trace (DEBUG_ONLY_THIS_PROCESS); child helper processes are not followed. File-read interception, DirectDraw/DirectSound COM hooks, GPU command capture and SPT interpreter hooks are not part of this initial version.
+Trace first tries DEBUG_ONLY_THIS_PROCESS. If Wine rejects debugger launch, it retries with an ordinary process launch and records a clearly marked lower-fidelity mode (process lifetime, CPU/memory samples and available WinEvent window events). It does not silently label this as a full debug capture. If both launch paths fail, the error codes are shown in the app.
+
+The Debug API capture follows only the process launched directly by Trace; child helper processes are not followed. File-read interception, DirectDraw/DirectSound COM hooks, GPU command capture and SPT interpreter hooks are not part of this initial version.
 
 ## Build from source
 
