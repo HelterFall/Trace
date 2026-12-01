@@ -42,6 +42,12 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4)
     )
 endif()
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    add_executable(verify_winmm_exports tools/verify_winmm_exports.cpp)
+    target_compile_features(verify_winmm_exports PRIVATE cxx_std_17)
+    target_compile_definitions(verify_winmm_exports PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+endif()
+
 if(MSVC)
     target_compile_options(Trace PRIVATE /W4 /permissive- /utf-8)
     target_compile_options(winmm_proxy PRIVATE /W4 /permissive- /utf-8)
