@@ -10,6 +10,9 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <cwctype>
+#include <iterator>
 #include <deque>
 #include <fstream>
 #include <iomanip>
@@ -24,7 +27,6 @@ namespace traceproxy {
 using namespace std;
 
 constexpr unsigned long long kMaxTraceBytes = 256ULL * 1024ULL * 1024ULL;
-constexpr unsigned long long kMaxQueueEntries = 8192;
 constexpr UINT_PTR kPatchTimer = 0x544;
 constexpr int kHotkeyStart = 0xF901;
 constexpr int kHotkeyStop = 0xF100;
@@ -49,7 +51,8 @@ bool g_captureFiles = true;
 bool g_captureText = true;
 bool g_captureAudio = true;
 bool g_captureDirectDraw = true;
-HWINEVENTHOOK g_keyboardHook = nullptr;
+HHOOK g_keyboardHook = nullptr;
+DWORD g_workerThreadId = 0;
 
 struct FileInfo {
     wstring path;
@@ -513,8 +516,6 @@ void PatchAllModules() {
     CloseHandle(snapshot);
 }
 
-BOOL CALLBACK DummyEnumProc(HWND, LPARAM) { return TRUE; }
-
 BOOL WINAPI HookBitBlt(HDC dst, int x, int y, int width, int height,
     HDC src, int sx, int sy, DWORD rop) {
     auto fn = g_realBitBlt ? g_realBitBlt : ResolveProc<BitBltFn>(L"gdi32.dll", "BitBlt");
@@ -682,6 +683,7 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
 DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) {
     auto fn = g_realSetFilePointer ? g_realSetFilePointer :
         ResolveProc<SetFilePointerFn>(L"kernel32.dll","SetFilePointer");
+    SetLastError(NO_ERROR);
     DWORD result = fn ? fn(handle,low,high,method) : INVALID_SET_FILE_POINTER;
     wstring path;
     long long newOffset = -1;
@@ -721,10 +723,10 @@ HRESULT WINAPI HookDirectDrawCreate(GUID* guid,LPDIRECTDRAW* out,IUnknown* outer
     auto fn = g_realDirectDrawCreate ? g_realDirectDrawCreate : RealDdraw<DirectDrawCreateFn>("DirectDrawCreate");
     HRESULT result = fn ? fn(guid,out,outer) : DDERR_GENERIC;
     if (g_captureDirectDraw) Emit("graphics_directdraw_create",
-        "{\"guid\":" + (guid ? JsonQuote(Hex(*reinterpret_cast<unsigned long long*>(guid))) : "null") +
+        "{\"guid\":" + (guid ? JsonQuote(Hex(guid->Data1) + "-" + Hex(guid->Data2) + "-" + Hex(guid->Data3)) : "null") +
         ",\"result\":" + JsonQuote(Hex(static_cast<unsigned long>(result))) +
         ",\"interface\":" + (out && *out ? JsonQuote(Hex(reinterpret_cast<uintptr_t>(*out))) : "null") +
-        ",\"success\":" + SUCCEEDED(result ? "true":"false") + "}");
+        ",\"success\":" + (SUCCEEDED(result) ? "true":"false") + "}");
     return result;
 }
 
@@ -977,11 +979,12 @@ LRESULT CALLBACK KeyboardProc(int code, WPARAM key, LPARAM data) {
 }
 
 DWORD WINAPI WorkerThread(void*) {
+    g_workerThreadId = GetCurrentThreadId();
     ReadConfig();
     g_workerReady = true;
     PatchAllModules();
-    g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, g_module, 0);
     if (g_hotkeys) {
+        g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, g_module, 0);
         RegisterHotKey(nullptr, kHotkeyStart, MOD_NOREPEAT, VK_F9);
         RegisterHotKey(nullptr, kHotkeyStop, MOD_NOREPEAT, VK_F10);
     }
@@ -1017,6 +1020,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         if (thread) CloseHandle(thread);
     } else if (reason == DLL_PROCESS_DETACH) {
         traceproxy::g_shutdown = true;
+        if (traceproxy::g_workerThreadId) PostThreadMessageW(traceproxy::g_workerThreadId, WM_QUIT, 0, 0);
     }
     return TRUE;
 }
