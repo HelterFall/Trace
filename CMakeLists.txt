@@ -5,6 +5,10 @@ if(NOT WIN32)
     message(FATAL_ERROR "Trace is a native Windows application.")
 endif()
 
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    enable_language(ASM_MASM)
+endif()
+
 add_executable(Trace WIN32 src/main.cpp)
 target_compile_features(Trace PRIVATE cxx_std_17)
 target_compile_definitions(Trace PRIVATE
@@ -34,6 +38,7 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 4)
     target_sources(winmm_proxy PRIVATE
         src/winmm_proxy_x86.def
         src/winmm_forwarders.inc
+        src/winmm_forwarders_x86.asm
     )
 endif()
 
