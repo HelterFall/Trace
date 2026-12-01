@@ -515,6 +515,7 @@ struct App {
         }
 
         const std::wstring proxySource = Read(proxyEdit);
+        bool proxyConfigCopied = false;
         size_t slash = exe.find_last_of(L"\\/");
         std::wstring workingDirectory = slash == std::wstring::npos ? L"." : exe.substr(0, slash);
         if (!proxySource.empty()) {
@@ -540,6 +541,17 @@ struct App {
                         std::to_wstring(error)).c_str(), L"Trace — proxy DLL", MB_ICONERROR);
                     return false;
                 }
+            }
+            wchar_t traceExePath[MAX_PATH * 4]{};
+            GetModuleFileNameW(nullptr, traceExePath, static_cast<DWORD>(std::size(traceExePath)));
+            std::wstring traceDirectory(traceExePath);
+            const size_t traceSlash = traceDirectory.find_last_of(L"\\/");
+            traceDirectory = traceSlash == std::wstring::npos ? L"." : traceDirectory.substr(0, traceSlash);
+            const std::wstring configSource = traceDirectory + L"\\trace.ini";
+            const std::wstring configDestination = workingDirectory + L"\\trace.ini";
+            if (GetFileAttributesW(configSource.c_str()) != INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesW(configDestination.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                proxyConfigCopied = CopyFileW(configSource.c_str(), configDestination.c_str(), TRUE) != FALSE;
             }
         }
 
@@ -606,6 +618,11 @@ struct App {
             Log(L"Debug API недоступен; использую ограниченный режим: окно, время CPU и память процесса.");
         }
 
+        if (proxyConfigCopied) {
+            writer->Emit("native_proxy_config_deployed",
+                "{\"destinationPath\":" + JsonQuote(ToUtf8(workingDirectory + L"\\trace.ini")) +
+                ",\"note\":\"Existing game trace.ini files are never overwritten.\"}");
+        }
         if (!proxySource.empty()) {
             writer->Emit("native_proxy_deployment_requested",
                 "{\"sourcePath\":" + JsonQuote(ToUtf8(proxySource)) +
