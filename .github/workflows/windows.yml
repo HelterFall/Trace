@@ -28,9 +28,12 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Upload portable executable
+      - name: Upload recorder and in-process proxy
         uses: actions/upload-artifact@v4
         with:
           name: Trace-${{ matrix.arch }}
-          path: build/Release/Trace.exe
+          path: |
+            build/Release/Trace.exe
+            build/Release/winmm.dll
+            trace.ini
           if-no-files-found: error
