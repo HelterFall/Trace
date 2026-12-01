@@ -361,3 +361,19 @@ extern "C" FARPROC __cdecl TraceResolveForwardedWinmm(unsigned int index) {
     if (proc) InterlockedCompareExchangePointer(reinterpret_cast<PVOID volatile*>(&cache[index]), proc, nullptr);
     return cache[index];
 }
+extern "C" FARPROC (__cdecl *g_ForwardedWinmmResolver)(unsigned int) = &TraceResolveForwardedWinmm;
+
+#define TRACE_DEFINE_WINMM_FORWARDER(symbol, index, popBytes) \
+    extern "C" __declspec(naked) void __cdecl Fwd_##symbol(void) { \
+        __asm push index \
+        __asm call dword ptr [g_ForwardedWinmmResolver] \
+        __asm add esp, 4 \
+        __asm test eax, eax \
+        __asm jnz Fwd_##symbol##_resolved \
+        __asm ret popBytes \
+        __asm Fwd_##symbol##_resolved: \
+        __asm jmp eax \
+    }
+
+
+#undef TRACE_DEFINE_WINMM_FORWARDER
