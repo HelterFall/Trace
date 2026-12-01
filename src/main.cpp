@@ -464,8 +464,9 @@ struct App {
 
     std::wstring Read(HWND control) const {
         const int length = GetWindowTextLengthW(control);
-        std::wstring value(static_cast<size_t>(length), L'\0');
+        std::wstring value(static_cast<size_t>(length) + 1, L'\0');
         if (length > 0) GetWindowTextW(control, value.data(), length + 1);
+        value.resize(static_cast<size_t>(length));
         return value;
     }
 
@@ -496,6 +497,7 @@ struct App {
 
     bool StartCapture() {
         if (recording) return false;
+        if (debugThread.joinable() || writer) FinishOnUi();
         const std::wstring exe = Read(exeEdit);
         const std::wstring args = Read(argsEdit);
         std::wstring output = Read(outEdit);
@@ -596,6 +598,7 @@ struct App {
 
     void DebugLoop() {
         bool processExited = false;
+        bool initialBreakpointConsumed = false;
         DWORD lastSample = GetTickCount();
 
         while (!stopRequested.load()) {
@@ -691,9 +694,13 @@ struct App {
                         ",\"name\":" + JsonQuote(ExceptionName(code)) +
                         ",\"address\":" + JsonQuote(HexPtr(info.ExceptionRecord.ExceptionAddress)) +
                         ",\"firstChance\":" + std::string(info.dwFirstChance ? "true" : "false") + "}");
-                    // Consume the initial loader breakpoint; pass application exceptions to the process.
-                    continueStatus = (code == EXCEPTION_BREAKPOINT && info.dwFirstChance)
-                        ? DBG_CONTINUE : DBG_EXCEPTION_NOT_HANDLED;
+                    // Consume only the first loader breakpoint; pass later breakpoints/exceptions to the process.
+                    if (code == EXCEPTION_BREAKPOINT && info.dwFirstChance && !initialBreakpointConsumed) {
+                        initialBreakpointConsumed = true;
+                        continueStatus = DBG_CONTINUE;
+                    } else {
+                        continueStatus = DBG_EXCEPTION_NOT_HANDLED;
+                    }
                     break;
                 }
                 case EXIT_PROCESS_DEBUG_EVENT:
