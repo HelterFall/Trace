@@ -28,6 +28,16 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Inspect x86 forwarding symbols after failed link
+        if: failure() && matrix.arch == 'Win32'
+        shell: pwsh
+        run: |
+          $objects = Get-ChildItem build -Recurse -Filter '*winmm_proxy*.obj'
+          $objects | ForEach-Object {
+            Write-Host "OBJECT: $($_.FullName)"
+            & dumpbin /symbols $_.FullName | Select-String 'Fwd_|TraceResolveForwardedWinmm' | Select-Object -First 40
+          }
+
       - name: Verify all x86 WinMM exports
         if: matrix.arch == 'Win32'
         run: build/Release/verify_winmm_exports.exe build/Release/winmm.dll src/winmm_proxy_x86.def
