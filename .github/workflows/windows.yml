@@ -28,6 +28,11 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
+      - name: Verify all x86 WinMM exports
+        if: matrix.arch == 'Win32'
+        run: build/Release/verify_winmm_exports.exe build/Release/winmm.dll src/winmm_proxy_x86.def
+
+
       - name: Stage config beside binaries
         run: Copy-Item trace.ini build/Release/trace.ini
 
