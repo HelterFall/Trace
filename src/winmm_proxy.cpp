@@ -74,6 +74,7 @@ using ExtTextOutAFn = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCSTR, UI
 using CreateFileAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
 using SetFilePointerFn = DWORD(WINAPI*)(HANDLE, LONG, PLONG, DWORD);
+using CloseHandleFn = BOOL(WINAPI*)(HANDLE);
 using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using DirectDrawCreateFn = HRESULT(WINAPI*)(GUID*, LPDIRECTDRAW*, IUnknown*);
 
@@ -88,6 +89,7 @@ ExtTextOutAFn g_realExtTextOutA = nullptr;
 CreateFileAFn g_realCreateFileA = nullptr;
 ReadFileFn g_realReadFile = nullptr;
 SetFilePointerFn g_realSetFilePointer = nullptr;
+CloseHandleFn g_realCloseHandle = nullptr;
 GetProcAddressFn g_realGetProcAddress = nullptr;
 DirectDrawCreateFn g_realDirectDrawCreate = nullptr;
 
@@ -405,6 +407,7 @@ BOOL WINAPI HookExtTextOutA(HDC,int,int,UINT,const RECT*,LPCSTR,UINT,const INT*)
 HANDLE WINAPI HookCreateFileA(LPCSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE);
 BOOL WINAPI HookReadFile(HANDLE,LPVOID,DWORD,LPDWORD,LPOVERLAPPED);
 DWORD WINAPI HookSetFilePointer(HANDLE,LONG,PLONG,DWORD);
+BOOL WINAPI HookCloseHandle(HANDLE);
 FARPROC WINAPI HookGetProcAddress(HMODULE,LPCSTR);
 HRESULT WINAPI HookDirectDrawCreate(GUID*,LPDIRECTDRAW*,IUnknown*);
 
@@ -421,6 +424,7 @@ void* HookByName(const char* name) {
     if (strcmp(name, "CreateFileA") == 0) return reinterpret_cast<void*>(HookCreateFileA);
     if (strcmp(name, "ReadFile") == 0) return reinterpret_cast<void*>(HookReadFile);
     if (strcmp(name, "SetFilePointer") == 0) return reinterpret_cast<void*>(HookSetFilePointer);
+    if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void*>(HookCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void*>(HookGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void*>(HookDirectDrawCreate);
     if (strcmp(name, "PlaySoundA") == 0) return reinterpret_cast<void*>(HookPlaySoundA);
@@ -451,6 +455,7 @@ void** OriginalSlotByName(const char* name) {
     if (strcmp(name, "CreateFileA") == 0) return reinterpret_cast<void**>(&g_realCreateFileA);
     if (strcmp(name, "ReadFile") == 0) return reinterpret_cast<void**>(&g_realReadFile);
     if (strcmp(name, "SetFilePointer") == 0) return reinterpret_cast<void**>(&g_realSetFilePointer);
+    if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void**>(&g_realCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void**>(&g_realGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void**>(&g_realDirectDrawCreate);
     return nullptr;
@@ -684,6 +689,8 @@ DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) 
     auto fn = g_realSetFilePointer ? g_realSetFilePointer :
         ResolveProc<SetFilePointerFn>(L"kernel32.dll","SetFilePointer");
     SetLastError(NO_ERROR);
+    const LONG highDistance = high ? *high : 0;
+    SetLastError(NO_ERROR);
     DWORD result = fn ? fn(handle,low,high,method) : INVALID_SET_FILE_POINTER;
     wstring path;
     long long newOffset = -1;
@@ -694,9 +701,16 @@ DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) 
             path = found->second.path;
             unsigned long long value = (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32) | result;
             if (method == FILE_BEGIN) value = (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32) | result;
-            else if (method == FILE_CURRENT) value = static_cast<unsigned long long>(max<long long>(0, found->second.offset + static_cast<long long>(low)));
-            else if (method == FILE_END) value = static_cast<unsigned long long>(result) |
-                (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32);
+            else if (method == FILE_CURRENT) {
+                const long long delta = (static_cast<long long>(highDistance) << 32) |
+                    static_cast<unsigned long long>(static_cast<DWORD>(low));
+                value = static_cast<unsigned long long>(max<long long>(0, found->second.offset + delta));
+            } else if (method == FILE_END) {
+                LARGE_INTEGER fileSize{};
+                if (GetFileSizeEx(handle, &fileSize)) value = static_cast<unsigned long long>(fileSize.QuadPart);
+                else value = static_cast<unsigned long long>(result) |
+                    (static_cast<unsigned long long>(high ? static_cast<DWORD>(*high) : 0) << 32);
+            }
             found->second.offset = static_cast<long long>(value);
             newOffset = found->second.offset;
         }
@@ -708,6 +722,16 @@ DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) 
         ",\"distanceHigh\":" + (high ? to_string(*high) : "null") +
         ",\"moveMethod\":" + U64(method) +
         ",\"newOffset\":" + (newOffset >= 0 ? to_string(newOffset) : "null") + "}");
+    return result;
+}
+
+BOOL WINAPI HookCloseHandle(HANDLE handle) {
+    auto fn = g_realCloseHandle ? g_realCloseHandle : ResolveProc<CloseHandleFn>(L"kernel32.dll","CloseHandle");
+    BOOL result = fn ? fn(handle) : FALSE;
+    if (result) {
+        lock_guard<mutex> guard(g_handlesMutex);
+        g_fileHandles.erase(handle);
+    }
     return result;
 }
 
