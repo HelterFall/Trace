@@ -31,8 +31,11 @@ set_target_properties(winmm_proxy PROPERTIES
 )
 
 if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    target_compile_definitions(winmm_proxy PRIVATE TRACE_PROXY_X86_BUILD=1)
     target_sources(winmm_proxy PRIVATE
         src/winmm_proxy_x86.def
+        src/winmm_forwarders.inc
+        src/winmm_forwarder_stubs_x86.inc
     )
 endif()
 
