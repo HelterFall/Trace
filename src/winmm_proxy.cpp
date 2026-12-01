@@ -975,19 +975,35 @@ extern "C" MMRESULT WINAPI Trace_waveOutReset(HWAVEOUT o) { return HookWaveOutRe
 extern "C" MMRESULT WINAPI Trace_waveOutBreakLoop(HWAVEOUT o) { return HookWaveOutBreakLoop(o); }
 extern "C" MMRESULT WINAPI Trace_waveOutGetPosition(HWAVEOUT o,LPMMTIME t,UINT s) { return HookWaveOutGetPosition(o,t,s); }
 extern "C" UINT WINAPI Trace_waveOutGetNumDevs() {
-    using Fn=UINT(WINAPI*)(); auto fn=RealWinmm<Fn>("waveOutGetNumDevs"); return fn?fn():0;
+    using Fn=UINT(WINAPI*)(); auto fn=RealWinmm<Fn>("waveOutGetNumDevs"); UINT count=fn?fn():0;
+    if(g_captureAudio) Emit("audio_waveout_device_count","{\"count\":"+U64(count)+"}");
+    return count;
 }
 extern "C" MMRESULT WINAPI Trace_waveOutGetVolume(HWAVEOUT o, LPDWORD v) {
-    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,LPDWORD); auto fn=RealWinmm<Fn>("waveOutGetVolume"); return fn?fn(o,v):MMSYSERR_ERROR;
+    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,LPDWORD); auto fn=RealWinmm<Fn>("waveOutGetVolume");
+    MMRESULT r=fn?fn(o,v):MMSYSERR_ERROR;
+    if(g_captureAudio) Emit("audio_waveout_get_volume","{\"waveHandle\":"+JsonQuote(Hex(reinterpret_cast<uintptr_t>(o)))+
+        ",\"volume\":"+(r==MMSYSERR_NOERROR&&v?JsonQuote(Hex(*v)):"null")+",\"resultCode\":"+U64(r)+"}");
+    return r;
 }
 extern "C" MMRESULT WINAPI Trace_waveOutSetVolume(HWAVEOUT o, DWORD v) {
-    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,DWORD); auto fn=RealWinmm<Fn>("waveOutSetVolume"); return fn?fn(o,v):MMSYSERR_ERROR;
+    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,DWORD); auto fn=RealWinmm<Fn>("waveOutSetVolume"); MMRESULT r=fn?fn(o,v):MMSYSERR_ERROR;
+    if(g_captureAudio) Emit("audio_waveout_set_volume","{\"waveHandle\":"+JsonQuote(Hex(reinterpret_cast<uintptr_t>(o)))+
+        ",\"volume\":"+JsonQuote(Hex(v))+",\"resultCode\":"+U64(r)+"}");
+    return r;
 }
 extern "C" MMRESULT WINAPI Trace_waveOutGetID(HWAVEOUT o, LPUINT id) {
-    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,LPUINT); auto fn=RealWinmm<Fn>("waveOutGetID"); return fn?fn(o,id):MMSYSERR_ERROR;
+    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,LPUINT); auto fn=RealWinmm<Fn>("waveOutGetID"); MMRESULT r=fn?fn(o,id):MMSYSERR_ERROR;
+    if(g_captureAudio) Emit("audio_waveout_get_id","{\"waveHandle\":"+JsonQuote(Hex(reinterpret_cast<uintptr_t>(o)))+
+        ",\"deviceId\":"+(r==MMSYSERR_NOERROR&&id?U64(*id):"null")+",\"resultCode\":"+U64(r)+"}");
+    return r;
 }
 extern "C" MMRESULT WINAPI Trace_waveOutMessage(HWAVEOUT o, UINT msg, DWORD_PTR a1, DWORD_PTR a2) {
-    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,UINT,DWORD_PTR,DWORD_PTR); auto fn=RealWinmm<Fn>("waveOutMessage"); return fn?fn(o,msg,a1,a2):MMSYSERR_ERROR;
+    using Fn=MMRESULT(WINAPI*)(HWAVEOUT,UINT,DWORD_PTR,DWORD_PTR); auto fn=RealWinmm<Fn>("waveOutMessage"); MMRESULT r=fn?fn(o,msg,a1,a2):MMSYSERR_ERROR;
+    if(g_captureAudio) Emit("audio_waveout_message","{\"waveHandle\":"+JsonQuote(Hex(reinterpret_cast<uintptr_t>(o)))+
+        ",\"message\":"+U64(msg)+",\"parameter1\":"+JsonQuote(Hex(a1))+",\"parameter2\":"+JsonQuote(Hex(a2))+
+        ",\"resultCode\":"+U64(r)+"}");
+    return r;
 }
 extern "C" MMRESULT WINAPI Trace_waveOutGetDevCapsA(UINT_PTR d,LPWAVEOUTCAPSA c,UINT s) { return HookWaveOutGetDevCapsA(d,c,s); }
 extern "C" MMRESULT WINAPI Trace_waveOutGetDevCapsW(UINT_PTR d,LPWAVEOUTCAPSW c,UINT s) { return HookWaveOutGetDevCapsW(d,c,s); }
@@ -1020,7 +1036,11 @@ extern "C" MMRESULT WINAPI Trace_timeKillEvent(UINT id) {
 extern "C" BOOL WINAPI Trace_sndPlaySoundA(LPCSTR s, UINT f) {
     using Fn=BOOL(WINAPI*)(LPCSTR,UINT); auto fn=RealWinmm<Fn>("sndPlaySoundA");
     BOOL r=fn?fn(s,f):FALSE;
-    if(g_captureAudio) Emit("audio_sndplaysound", "{\"resource\":"+(s?JsonQuote(AnsiToUtf8(s)):"null")+",\"flags\":"+JsonQuote(Hex(f))+",\"success\":"+(r?"true":"false")+"}");
+    const bool integerResource = s && (f & SND_RESOURCE) && reinterpret_cast<uintptr_t>(s) <= 0xffff;
+    if(g_captureAudio) Emit("audio_sndplaysound", "{\"resource\":"+
+        (integerResource?"null":(s?JsonQuote(AnsiToUtf8(s)):"null"))+
+        ",\"resourceId\":"+(integerResource?U64(reinterpret_cast<uintptr_t>(s)):"null")+
+        ",\"flags\":"+JsonQuote(Hex(f))+",\"success\":"+(r?"true":"false")+"}");
     return r;
 }
 extern "C" MCIERROR WINAPI Trace_mciSendCommandA(MCIDEVICEID id, UINT command, DWORD_PTR p1, DWORD_PTR p2) {
