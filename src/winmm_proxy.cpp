@@ -371,7 +371,7 @@ T RealWinmm(const char* name) {
     return module ? reinterpret_cast<T>(GetProcAddress(module, name)) : nullptr;
 }
 
-#if defined(_M_IX86)
+#if defined(TRACE_PROXY_X86_BUILD)
 #include "winmm_forwarders.inc"
 #endif
 
@@ -1142,7 +1142,7 @@ DWORD WINAPI WorkerThread(void*) {
 
 } // namespace traceproxy
 
-#if defined(_M_IX86)
+#if defined(TRACE_PROXY_X86_BUILD)
 #include "winmm_forwarder_stubs_x86.inc"
 #endif
 
