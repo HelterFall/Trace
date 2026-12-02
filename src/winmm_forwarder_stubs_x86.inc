@@ -2260,7 +2260,7 @@ extern "C" __declspec(naked) void __cdecl Fwd_Ordinal2(void) {
         add esp, 4
         test eax, eax
         jnz Fwd_Ordinal2_resolved
-        ret
+        ret 12
     Fwd_Ordinal2_resolved:
         jmp eax
     }
