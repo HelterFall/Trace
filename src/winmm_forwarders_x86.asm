@@ -2090,7 +2090,7 @@ Fwd_Ordinal2 PROC
     add esp, 4
     test eax, eax
     jnz Fwd_Ordinal2_resolved
-    ret
+    ret 12
 Fwd_Ordinal2_resolved:
     jmp eax
 Fwd_Ordinal2 ENDP
