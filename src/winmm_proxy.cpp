@@ -3,7 +3,14 @@
 #define _WIN32_WINNT 0x0601
 #include <windows.h>
 #include <mmsystem.h>
+#ifndef DIRECTDRAW_VERSION
+#define DIRECTDRAW_VERSION 0x0700
+#endif
+#ifndef DIRECTSOUND_VERSION
+#define DIRECTSOUND_VERSION 0x0800
+#endif
 #include <ddraw.h>
+#include <dsound.h>
 #include <tlhelp32.h>
 
 #include <algorithm>
@@ -16,6 +23,7 @@
 #include <deque>
 #include <fstream>
 #include <iomanip>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -77,6 +85,16 @@ using SetFilePointerFn = DWORD(WINAPI*)(HANDLE, LONG, PLONG, DWORD);
 using CloseHandleFn = BOOL(WINAPI*)(HANDLE);
 using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using DirectDrawCreateFn = HRESULT(WINAPI*)(GUID*, LPDIRECTDRAW*, IUnknown*);
+using DirectDrawCreateExFn = HRESULT(WINAPI*)(GUID*, LPVOID*, REFIID, IUnknown*);
+using DirectSoundCreate8Fn = HRESULT(WINAPI*)(LPCGUID, LPDIRECTSOUND8*, LPUNKNOWN);
+using MixerOpenFn = MMRESULT(WINAPI*)(LPHMIXER, UINT, DWORD_PTR, DWORD_PTR, DWORD);
+using MixerCloseFn = MMRESULT(WINAPI*)(HMIXER);
+using MixerGetNumDevsFn = UINT(WINAPI*)();
+using MixerGetDevCapsAFn = MMRESULT(WINAPI*)(UINT_PTR, LPMIXERCAPSA, UINT);
+using MixerGetLineInfoAFn = MMRESULT(WINAPI*)(HMIXEROBJ, LPMIXERLINEA, DWORD);
+using MixerGetLineControlsAFn = MMRESULT(WINAPI*)(HMIXEROBJ, LPMIXERLINECONTROLSA, DWORD);
+using MixerGetControlDetailsAFn = MMRESULT(WINAPI*)(HMIXEROBJ, LPMIXERCONTROLDETAILS, DWORD);
+using MixerSetControlDetailsFn = MMRESULT(WINAPI*)(HMIXEROBJ, LPMIXERCONTROLDETAILS, DWORD);
 
 BitBltFn g_realBitBlt = nullptr;
 StretchBltFn g_realStretchBlt = nullptr;
@@ -92,6 +110,16 @@ SetFilePointerFn g_realSetFilePointer = nullptr;
 CloseHandleFn g_realCloseHandle = nullptr;
 GetProcAddressFn g_realGetProcAddress = nullptr;
 DirectDrawCreateFn g_realDirectDrawCreate = nullptr;
+DirectDrawCreateExFn g_realDirectDrawCreateEx = nullptr;
+DirectSoundCreate8Fn g_realDirectSoundCreate8 = nullptr;
+MixerOpenFn g_realMixerOpen = nullptr;
+MixerCloseFn g_realMixerClose = nullptr;
+MixerGetNumDevsFn g_realMixerGetNumDevs = nullptr;
+MixerGetDevCapsAFn g_realMixerGetDevCapsA = nullptr;
+MixerGetLineInfoAFn g_realMixerGetLineInfoA = nullptr;
+MixerGetLineControlsAFn g_realMixerGetLineControlsA = nullptr;
+MixerGetControlDetailsAFn g_realMixerGetControlDetailsA = nullptr;
+MixerSetControlDetailsFn g_realMixerSetControlDetails = nullptr;
 
 string JsonQuote(const string& value) {
     ostringstream out;
@@ -358,6 +386,7 @@ HMODULE LoadSystemDll(const wchar_t* fileName) {
 
 HMODULE g_realWinmm = nullptr;
 HMODULE g_realDdraw = nullptr;
+HMODULE g_realDsound = nullptr;
 
 HMODULE GetSystemWinmmModule() {
     static HMODULE systemModule = LoadSystemDll(L"winmm.dll");
@@ -379,6 +408,17 @@ template <typename T>
 T RealDdraw(const char* name) {
     if (!g_realDdraw) g_realDdraw = LoadSystemDll(L"ddraw.dll");
     return g_realDdraw ? reinterpret_cast<T>(GetProcAddress(g_realDdraw, name)) : nullptr;
+}
+
+HMODULE GetSystemDsoundModule() {
+    if (!g_realDsound) g_realDsound = LoadSystemDll(L"dsound.dll");
+    return g_realDsound;
+}
+
+template <typename T>
+T RealDsoundOrdinal(WORD ordinal) {
+    HMODULE module = GetSystemDsoundModule();
+    return module ? reinterpret_cast<T>(GetProcAddress(module, MAKEINTRESOURCEA(ordinal))) : nullptr;
 }
 
 using PlaySoundAFn = BOOL(WINAPI*)(LPCSTR, HMODULE, DWORD);
@@ -434,6 +474,16 @@ DWORD WINAPI HookSetFilePointer(HANDLE,LONG,PLONG,DWORD);
 BOOL WINAPI HookCloseHandle(HANDLE);
 FARPROC WINAPI HookGetProcAddress(HMODULE,LPCSTR);
 HRESULT WINAPI HookDirectDrawCreate(GUID*,LPDIRECTDRAW*,IUnknown*);
+HRESULT WINAPI HookDirectDrawCreateEx(GUID*,LPVOID*,REFIID,IUnknown*);
+HRESULT WINAPI HookDirectSoundCreate8(LPCGUID,LPDIRECTSOUND8*,LPUNKNOWN);
+MMRESULT WINAPI HookMixerOpen(LPHMIXER,UINT,DWORD_PTR,DWORD_PTR,DWORD);
+MMRESULT WINAPI HookMixerClose(HMIXER);
+UINT WINAPI HookMixerGetNumDevs();
+MMRESULT WINAPI HookMixerGetDevCapsA(UINT_PTR,LPMIXERCAPSA,UINT);
+MMRESULT WINAPI HookMixerGetLineInfoA(HMIXEROBJ,LPMIXERLINEA,DWORD);
+MMRESULT WINAPI HookMixerGetLineControlsA(HMIXEROBJ,LPMIXERLINECONTROLSA,DWORD);
+MMRESULT WINAPI HookMixerGetControlDetailsA(HMIXEROBJ,LPMIXERCONTROLDETAILS,DWORD);
+MMRESULT WINAPI HookMixerSetControlDetails(HMIXEROBJ,LPMIXERCONTROLDETAILS,DWORD);
 
 void* HookByName(const char* name) {
     if (!name) return nullptr;
@@ -451,6 +501,16 @@ void* HookByName(const char* name) {
     if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void*>(HookCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void*>(HookGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void*>(HookDirectDrawCreate);
+    if (strcmp(name, "DirectDrawCreateEx") == 0) return reinterpret_cast<void*>(HookDirectDrawCreateEx);
+    if (strcmp(name, "DirectSoundCreate8") == 0) return reinterpret_cast<void*>(HookDirectSoundCreate8);
+    if (strcmp(name, "mixerOpen") == 0) return reinterpret_cast<void*>(HookMixerOpen);
+    if (strcmp(name, "mixerClose") == 0) return reinterpret_cast<void*>(HookMixerClose);
+    if (strcmp(name, "mixerGetNumDevs") == 0) return reinterpret_cast<void*>(HookMixerGetNumDevs);
+    if (strcmp(name, "mixerGetDevCapsA") == 0) return reinterpret_cast<void*>(HookMixerGetDevCapsA);
+    if (strcmp(name, "mixerGetLineInfoA") == 0) return reinterpret_cast<void*>(HookMixerGetLineInfoA);
+    if (strcmp(name, "mixerGetLineControlsA") == 0) return reinterpret_cast<void*>(HookMixerGetLineControlsA);
+    if (strcmp(name, "mixerGetControlDetailsA") == 0) return reinterpret_cast<void*>(HookMixerGetControlDetailsA);
+    if (strcmp(name, "mixerSetControlDetails") == 0) return reinterpret_cast<void*>(HookMixerSetControlDetails);
     if (strcmp(name, "PlaySoundA") == 0) return reinterpret_cast<void*>(HookPlaySoundA);
     if (strcmp(name, "mciSendStringA") == 0) return reinterpret_cast<void*>(HookMciSendStringA);
     if (strcmp(name, "waveOutOpen") == 0) return reinterpret_cast<void*>(HookWaveOutOpen);
@@ -490,34 +550,68 @@ void** OriginalSlotByName(const char* name) {
     if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void**>(&g_realCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void**>(&g_realGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void**>(&g_realDirectDrawCreate);
+    if (strcmp(name, "DirectDrawCreateEx") == 0) return reinterpret_cast<void**>(&g_realDirectDrawCreateEx);
+    if (strcmp(name, "DirectSoundCreate8") == 0) return reinterpret_cast<void**>(&g_realDirectSoundCreate8);
+    if (strcmp(name, "mixerOpen") == 0) return reinterpret_cast<void**>(&g_realMixerOpen);
+    if (strcmp(name, "mixerClose") == 0) return reinterpret_cast<void**>(&g_realMixerClose);
+    if (strcmp(name, "mixerGetNumDevs") == 0) return reinterpret_cast<void**>(&g_realMixerGetNumDevs);
+    if (strcmp(name, "mixerGetDevCapsA") == 0) return reinterpret_cast<void**>(&g_realMixerGetDevCapsA);
+    if (strcmp(name, "mixerGetLineInfoA") == 0) return reinterpret_cast<void**>(&g_realMixerGetLineInfoA);
+    if (strcmp(name, "mixerGetLineControlsA") == 0) return reinterpret_cast<void**>(&g_realMixerGetLineControlsA);
+    if (strcmp(name, "mixerGetControlDetailsA") == 0) return reinterpret_cast<void**>(&g_realMixerGetControlDetailsA);
+    if (strcmp(name, "mixerSetControlDetails") == 0) return reinterpret_cast<void**>(&g_realMixerSetControlDetails);
     return nullptr;
 }
 
-void PatchThunk(IMAGE_THUNK_DATA* thunk, const char* functionName) {
-    void* replacement = HookByName(functionName);
-    if (!replacement) return;
-    if ((!g_captureGdi && (strcmp(functionName,"BitBlt")==0 || strcmp(functionName,"StretchBlt")==0 ||
-        strcmp(functionName,"StretchDIBits")==0 || strcmp(functionName,"SetDIBitsToDevice")==0 ||
-        strcmp(functionName,"FillRect")==0 || strcmp(functionName,"PatBlt")==0)) ||
-        (!g_captureText && (strcmp(functionName,"TextOutA")==0 || strcmp(functionName,"ExtTextOutA")==0)) ||
-        (!g_captureFiles && (strcmp(functionName,"CreateFileA")==0 || strcmp(functionName,"ReadFile")==0 ||
-            strcmp(functionName,"SetFilePointer")==0)) ||
-        (!g_captureAudio && (strncmp(functionName,"waveOut",7)==0 || strcmp(functionName,"PlaySoundA")==0 ||
-            strcmp(functionName,"mciSendStringA")==0)) ||
-        (!g_captureDirectDraw && strcmp(functionName,"DirectDrawCreate")==0)) return;
+void* HookByOrdinal(const char* moduleName, DWORD ordinal) {
+    if (moduleName && _stricmp(moduleName, "dsound.dll") == 0 && ordinal == 11)
+        return reinterpret_cast<void*>(HookDirectSoundCreate8);
+    return nullptr;
+}
 
+void** OriginalSlotByOrdinal(const char* moduleName, DWORD ordinal) {
+    if (moduleName && _stricmp(moduleName, "dsound.dll") == 0 && ordinal == 11)
+        return reinterpret_cast<void**>(&g_realDirectSoundCreate8);
+    return nullptr;
+}
+
+void PatchThunkWithReplacement(IMAGE_THUNK_DATA* thunk, void* replacement,
+    void** original, bool enabled) {
+    if (!thunk || !replacement || !enabled) return;
     void* current = reinterpret_cast<void*>(static_cast<uintptr_t>(thunk->u1.Function));
     if (current == replacement) return;
-    void** original = OriginalSlotByName(functionName);
-    if (original && *original == nullptr) InterlockedCompareExchangePointer(
-        reinterpret_cast<PVOID volatile*>(original), current, nullptr);
-
+    if (original && *original == nullptr) {
+        InterlockedCompareExchangePointer(reinterpret_cast<PVOID volatile*>(original), current, nullptr);
+    }
     DWORD oldProtect = 0;
     if (!VirtualProtect(&thunk->u1.Function, sizeof(thunk->u1.Function),
         PAGE_EXECUTE_READWRITE, &oldProtect)) return;
     InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&thunk->u1.Function), replacement);
     DWORD ignored = 0;
     VirtualProtect(&thunk->u1.Function, sizeof(thunk->u1.Function), oldProtect, &ignored);
+}
+
+void PatchThunk(IMAGE_THUNK_DATA* thunk, const char* functionName) {
+    void* replacement = HookByName(functionName);
+    if (!replacement) return;
+    const bool enabled =
+        (g_captureGdi || !(strcmp(functionName,"BitBlt")==0 || strcmp(functionName,"StretchBlt")==0 ||
+            strcmp(functionName,"StretchDIBits")==0 || strcmp(functionName,"SetDIBitsToDevice")==0 ||
+            strcmp(functionName,"FillRect")==0 || strcmp(functionName,"PatBlt")==0)) &&
+        (g_captureText || !(strcmp(functionName,"TextOutA")==0 || strcmp(functionName,"ExtTextOutA")==0)) &&
+        (g_captureFiles || !(strcmp(functionName,"CreateFileA")==0 || strcmp(functionName,"ReadFile")==0 ||
+            strcmp(functionName,"SetFilePointer")==0)) &&
+        (g_captureAudio || !(strncmp(functionName,"waveOut",7)==0 || strncmp(functionName,"mixer",5)==0 ||
+            strcmp(functionName,"PlaySoundA")==0 || strcmp(functionName,"mciSendStringA")==0 ||
+            strcmp(functionName,"DirectSoundCreate8")==0)) &&
+        (g_captureDirectDraw || !(strcmp(functionName,"DirectDrawCreate")==0 ||
+            strcmp(functionName,"DirectDrawCreateEx")==0));
+    PatchThunkWithReplacement(thunk, replacement, OriginalSlotByName(functionName), enabled);
+}
+
+void PatchOrdinalThunk(IMAGE_THUNK_DATA* thunk, const char* moduleName, DWORD ordinal) {
+    void* replacement = HookByOrdinal(moduleName, ordinal);
+    PatchThunkWithReplacement(thunk, replacement, OriginalSlotByOrdinal(moduleName, ordinal), g_captureAudio);
 }
 
 void PatchModule(HMODULE module) {
@@ -532,10 +626,14 @@ void PatchModule(HMODULE module) {
     auto* descriptor = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + directory.VirtualAddress);
     for (; descriptor->Name; ++descriptor) {
         if (!descriptor->OriginalFirstThunk || !descriptor->FirstThunk) continue;
+        const char* importedModule = reinterpret_cast<const char*>(base + descriptor->Name);
         auto* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + descriptor->OriginalFirstThunk);
         auto* iat = reinterpret_cast<IMAGE_THUNK_DATA*>(base + descriptor->FirstThunk);
         for (; names->u1.AddressOfData; ++names, ++iat) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) {
+                PatchOrdinalThunk(iat, importedModule, IMAGE_ORDINAL(names->u1.Ordinal));
+                continue;
+            }
             auto* import = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
             PatchThunk(iat, reinterpret_cast<const char*>(import->Name));
         }
@@ -552,6 +650,8 @@ void PatchAllModules() {
     }
     CloseHandle(snapshot);
 }
+
+#include "legacy_api_hooks.inc"
 
 BOOL WINAPI HookBitBlt(HDC dst, int x, int y, int width, int height,
     HDC src, int sx, int sy, DWORD rop) {
@@ -759,8 +859,13 @@ BOOL WINAPI HookCloseHandle(HANDLE handle) {
 }
 
 FARPROC WINAPI HookGetProcAddress(HMODULE module,LPCSTR name) {
-    if (name && reinterpret_cast<uintptr_t>(name) > 0xffff) {
-        if (void* replacement = HookByName(name)) return reinterpret_cast<FARPROC>(replacement);
+    if (name) {
+        const uintptr_t value = reinterpret_cast<uintptr_t>(name);
+        if (value > 0xffff) {
+            if (void* replacement = HookByName(name)) return reinterpret_cast<FARPROC>(replacement);
+        } else if (value == 11 && IsDsoundModule(module)) {
+            return reinterpret_cast<FARPROC>(HookDirectSoundCreate8);
+        }
     }
     auto fn = g_realGetProcAddress ? g_realGetProcAddress : ResolveProc<GetProcAddressFn>(L"kernel32.dll","GetProcAddress");
     return fn ? fn(module,name) : nullptr;
