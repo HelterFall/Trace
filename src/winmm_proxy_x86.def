@@ -1,5 +1,6 @@
 LIBRARY winmm.dll
 EXPORTS
+    Fwd_Ordinal2 @2 NONAME
     mciExecute=Fwd_mciExecute @3
     CloseDriver=Fwd_CloseDriver @4
     DefDriverProc=Fwd_DefDriverProc @5
