@@ -361,3 +361,11 @@ extern "C" FARPROC __cdecl TraceResolveForwardedWinmm(unsigned int index) {
     if (proc) InterlockedCompareExchangePointer(reinterpret_cast<PVOID volatile*>(&cache[index]), proc, nullptr);
     return cache[index];
 }
+
+extern "C" FARPROC __cdecl TraceResolveForwardedWinmmOrdinal(unsigned int ordinal) {
+    if (ordinal == 0 || ordinal > 0xffff) return nullptr;
+    HMODULE systemWinmm = GetSystemWinmmModule();
+    return systemWinmm
+        ? GetProcAddress(systemWinmm, reinterpret_cast<LPCSTR>(static_cast<ULONG_PTR>(ordinal)))
+        : nullptr;
+}
