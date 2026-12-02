@@ -3,6 +3,7 @@
 option casemap:none
 
 EXTERN TraceResolveForwardedWinmm:PROC
+EXTERN TraceResolveForwardedWinmmOrdinal:PROC
 
 .code
 
@@ -2081,5 +2082,17 @@ Fwd_wod32Message PROC
 Fwd_wod32Message_resolved:
     jmp eax
 Fwd_wod32Message ENDP
+
+PUBLIC Fwd_Ordinal2
+Fwd_Ordinal2 PROC
+    push 2
+    call TraceResolveForwardedWinmmOrdinal
+    add esp, 4
+    test eax, eax
+    jnz Fwd_Ordinal2_resolved
+    ret
+Fwd_Ordinal2_resolved:
+    jmp eax
+Fwd_Ordinal2 ENDP
 
 END
