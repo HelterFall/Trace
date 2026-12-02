@@ -218,6 +218,18 @@ int wmain(int argc, wchar_t** argv) {
         return 9;
     }
 
+    FARPROC ordinalTwo = GetProcAddress(proxy,
+        reinterpret_cast<LPCSTR>(static_cast<ULONG_PTR>(2)));
+    if (!ordinalTwo) {
+        std::fprintf(stderr, "Ordinal 2 forwarding smoke test: export is missing.\n");
+        return 10;
+    }
+    using PlaySoundFn = BOOL(WINAPI*)(LPCSTR, HMODULE, DWORD);
+    const auto playSound = reinterpret_cast<PlaySoundFn>(ordinalTwo);
+    volatile BOOL playSoundResult = playSound(nullptr, nullptr, 0);
+    (void)playSoundResult;
+    std::printf("Forwarding call passed: ordinal 2 (PlaySoundA)\n");
+
     std::printf("All named exports, system ordinals, and forwarding smoke tests passed.\n");
     return 0;
 }
