@@ -166,14 +166,28 @@ int wmain(int argc, wchar_t** argv) {
         }
     }
 
+    std::vector<DWORD> unnamedSystemOrdinals;
     for (DWORD i = 0; i < systemExports.ordinalPresent.size(); ++i) {
         if (!systemExports.ordinalPresent[i]) continue;
         ++checkedOrdinals;
         const DWORD ordinal = systemExports.ordinalBase + i;
+        bool hasName = false;
+        for (const auto& named : systemExports.nameOrdinals) {
+            if (named.second == ordinal) {
+                hasName = true;
+                break;
+            }
+        }
+        if (!hasName) unnamedSystemOrdinals.push_back(ordinal);
         if (!HasOrdinal(proxy, ordinal)) {
             ordinalMismatches.push_back("missing ordinal " + std::to_string(ordinal));
         }
     }
+    std::printf("System ordinal-only exports:");
+    if (unnamedSystemOrdinals.empty()) std::printf(" none");
+    for (DWORD ordinal : unnamedSystemOrdinals)
+        std::printf(" %lu", static_cast<unsigned long>(ordinal));
+    std::printf("\n");
 
     std::printf("Definition names checked: %zu\n", definitionNames);
     std::printf("System WinMM named exports: %zu\n", systemExports.nameOrdinals.size());
