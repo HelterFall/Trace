@@ -122,6 +122,63 @@ std::wstring GetHandlePath(HANDLE file) {
     return path;
 }
 
+bool ReadPeMachine(const std::wstring& path, WORD& machine) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(file, &fileSize) || fileSize.QuadPart <
+        static_cast<LONGLONG>(sizeof(IMAGE_DOS_HEADER))) {
+        CloseHandle(file);
+        return false;
+    }
+
+    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(file);
+    if (!mapping) return false;
+
+    const auto* base = static_cast<const unsigned char*>(
+        MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+    if (!base) {
+        CloseHandle(mapping);
+        return false;
+    }
+
+    bool valid = false;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew >= 0) {
+        const unsigned long long offset = static_cast<unsigned long long>(dos->e_lfanew);
+        const unsigned long long required =
+            sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER) + sizeof(WORD);
+        if (offset <= static_cast<unsigned long long>(fileSize.QuadPart) &&
+            required <= static_cast<unsigned long long>(fileSize.QuadPart) - offset) {
+            const auto* signature = reinterpret_cast<const DWORD*>(base + offset);
+            const auto* header = reinterpret_cast<const IMAGE_FILE_HEADER*>(signature + 1);
+            const auto* optionalMagic = reinterpret_cast<const WORD*>(header + 1);
+            if (*signature == IMAGE_NT_SIGNATURE &&
+                ((*optionalMagic == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+                    header->Machine == IMAGE_FILE_MACHINE_I386) ||
+                 (*optionalMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+                    header->Machine == IMAGE_FILE_MACHINE_AMD64))) {
+                machine = header->Machine;
+                valid = true;
+            }
+        }
+    }
+
+    UnmapViewOfFile(base);
+    CloseHandle(mapping);
+    return valid;
+}
+
+const wchar_t* PeMachineName(WORD machine) {
+    if (machine == IMAGE_FILE_MACHINE_I386) return L"x86 (32-bit)";
+    if (machine == IMAGE_FILE_MACHINE_AMD64) return L"x64 (64-bit)";
+    return L"неизвестная архитектура";
+}
+
 std::string ExceptionName(DWORD code) {
     switch (code) {
     case EXCEPTION_ACCESS_VIOLATION: return "EXCEPTION_ACCESS_VIOLATION";
@@ -521,6 +578,30 @@ struct App {
         if (!proxySource.empty()) {
             if (GetFileAttributesW(proxySource.c_str()) == INVALID_FILE_ATTRIBUTES) {
                 MessageBoxW(window, L"Выбранная proxy DLL не найдена.", L"Trace", MB_ICONERROR);
+                return false;
+            }
+
+            WORD gameMachine = 0;
+            WORD proxyMachine = 0;
+            if (!ReadPeMachine(exe, gameMachine)) {
+                MessageBoxW(window,
+                    L"Не удалось определить архитектуру EXE игры. Выбери настоящий PE-файл игры, а не ярлык или установщик.",
+                    L"Trace — проверка игры", MB_ICONERROR);
+                return false;
+            }
+            if (!ReadPeMachine(proxySource, proxyMachine)) {
+                MessageBoxW(window,
+                    L"Не удалось определить архитектуру выбранной proxy DLL. Возможно, файл повреждён или не является DLL Windows.",
+                    L"Trace — проверка proxy DLL", MB_ICONERROR);
+                return false;
+            }
+            if (gameMachine != proxyMachine) {
+                const std::wstring message =
+                    L"Разрядность игры и proxy DLL не совпадает.\n\nИгра: " +
+                    std::wstring(PeMachineName(gameMachine)) +
+                    L"\nProxy DLL: " + PeMachineName(proxyMachine) +
+                    L"\n\nWindows не сможет загрузить такую DLL в процесс игры.";
+                MessageBoxW(window, message.c_str(), L"Trace — несовместимая DLL", MB_ICONERROR);
                 return false;
             }
             const std::wstring proxyDestination = workingDirectory + L"\\winmm.dll";
