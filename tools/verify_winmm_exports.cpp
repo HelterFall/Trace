@@ -141,6 +141,7 @@ int wmain(int argc, wchar_t** argv) {
         const size_t equals = line.find('=');
         const std::string exportName = Trim(line.substr(0, equals));
         if (exportName.empty()) continue;
+        if (line.find("NONAME") != std::string::npos) continue;
         ++definitionNames;
         if (!GetProcAddress(proxy, exportName.c_str())) {
             missingDefinitionNames.push_back(exportName);
