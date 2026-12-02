@@ -179,6 +179,16 @@ const wchar_t* PeMachineName(WORD machine) {
     return L"неизвестная архитектура";
 }
 
+bool IsWineEnvironment() {
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    if (!ntdll) return false;
+
+    const DWORD previousError = GetLastError();
+    const bool detected = GetProcAddress(ntdll, "wine_get_version") != nullptr;
+    SetLastError(previousError);
+    return detected;
+}
+
 std::string ExceptionName(DWORD code) {
     switch (code) {
     case EXCEPTION_ACCESS_VIOLATION: return "EXCEPTION_ACCESS_VIOLATION";
@@ -652,16 +662,27 @@ struct App {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION pi{};
-        BOOL created = CreateProcessW(
-            exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
-            DEBUG_ONLY_THIS_PROCESS | CREATE_UNICODE_ENVIRONMENT,
-            nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
-            &startup, &pi);
-        const DWORD debugCreateError = created ? ERROR_SUCCESS : GetLastError();
-        debugBackendActive = created != FALSE;
+        const bool wineEnvironment = IsWineEnvironment();
+        BOOL created = FALSE;
+        DWORD debugCreateError = ERROR_SUCCESS;
+        debugBackendActive = false;
+
+        // Wine/Winlator may accept DEBUG_ONLY_THIS_PROCESS at CreateProcess time
+        // but fail later when WaitForDebugEvent is called. Skip that backend
+        // there and keep the independent in-process proxy instrumentation.
+        if (!wineEnvironment) {
+            created = CreateProcessW(
+                exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
+                DEBUG_ONLY_THIS_PROCESS | CREATE_UNICODE_ENVIRONMENT,
+                nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
+                &startup, &pi);
+            debugCreateError = created ? ERROR_SUCCESS : GetLastError();
+            debugBackendActive = created != FALSE;
+        } else {
+            debugCreateError = ERROR_NOT_SUPPORTED;
+        }
+
         if (!created) {
-            // Wine builds without debugger support can still provide a useful,
-            // lower-fidelity process/window timeline.
             created = CreateProcessW(
                 exe.c_str(), mutableCommand.data(), nullptr, nullptr, FALSE,
                 CREATE_UNICODE_ENVIRONMENT,
@@ -672,8 +693,11 @@ struct App {
             const DWORD fallbackError = GetLastError();
             writer->Close();
             writer.reset();
-            MessageBoxW(window, (L"Не удалось запустить игру. Ошибка Debug API: " +
-                std::to_wstring(debugCreateError) + L"; ошибка обычного запуска: " +
+            const std::wstring debugLabel = wineEnvironment
+                ? L"Debug API пропущен для Wine/Winlator"
+                : L"ошибка Debug API: " + std::to_wstring(debugCreateError);
+            MessageBoxW(window, (L"Не удалось запустить игру. " + debugLabel +
+                L"; ошибка обычного запуска: " +
                 std::to_wstring(fallbackError)).c_str(), L"Trace", MB_ICONERROR);
             return false;
         }
@@ -693,10 +717,16 @@ struct App {
             ",\"processId\":" + U64(targetPid) +
             ",\"note\":\"OS-level observation; not an internal System-NNN command trace\"}");
         if (!debugBackendActive) {
+            const std::string reason = wineEnvironment
+                ? "Wine runtime detected; Debug API intentionally skipped"
+                : "DEBUG_ONLY_THIS_PROCESS launch was rejected; using process/window sampling only";
             writer->Emit("native_debug_api_unavailable",
-                "{\"reason\":\"DEBUG_ONLY_THIS_PROCESS launch was rejected; using process/window sampling only\","
-                "\"error\":" + U64(debugCreateError) + "}");
-            Log(L"Debug API недоступен; использую ограниченный режим: окно, время CPU и память процесса.");
+                "{\"reason\":" + JsonQuote(reason) +
+                ",\"error\":" + U64(debugCreateError) +
+                ",\"environment\":" + JsonQuote(wineEnvironment ? "wine" : "unknown") + "}");
+            Log(wineEnvironment
+                ? L"Обнаружена среда Wine/Winlator; использую совместимый режим без Debug API."
+                : L"Debug API недоступен; использую ограниченный режим: окно, время CPU и память процесса.");
         }
 
         if (proxyConfigCopied) {
@@ -938,6 +968,28 @@ struct App {
                 if (error != ERROR_SEM_TIMEOUT) {
                     writer->Emit("native_debug_wait_error",
                         "{\"error\":" + U64(error) + "}");
+
+                    // Some Wine/Winlator builds accept the debug launch flag
+                    // but have no usable debug-event handle. If the wait fails
+                    // with ERROR_INVALID_HANDLE, downgrade to process sampling
+                    // instead of stopping the entire recording immediately.
+                    if (error == ERROR_INVALID_HANDLE) {
+                        const BOOL detached = DebugActiveProcessStop(targetPid);
+                        const DWORD detachError = detached ? ERROR_SUCCESS : GetLastError();
+                        writer->Emit(detached ? "native_debugger_detached" : "native_debugger_detach_failed",
+                            "{\"processId\":" + U64(targetPid) +
+                            ",\"error\":" + U64(detachError) + "}");
+
+                        if (detached || detachError == ERROR_INVALID_HANDLE) {
+                            writer->Emit("native_debug_api_runtime_fallback",
+                                "{\"reason\":\"WaitForDebugEvent returned ERROR_INVALID_HANDLE; continuing with process/window sampling\","
+                                "\"debugWaitError\":" + U64(error) +
+                                ",\"detachError\":" + U64(detachError) + "}");
+                            debugBackendActive = false;
+                            MonitorWithoutDebugApi();
+                            return;
+                        }
+                    }
                     break;
                 }
             }
