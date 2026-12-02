@@ -23,7 +23,8 @@ target_compile_definitions(winmm_proxy PRIVATE
     NOMINMAX
     _WIN32_WINNT=0x0601
 )
-target_link_libraries(winmm_proxy PRIVATE user32 gdi32)
+target_link_libraries(winmm_proxy PRIVATE user32 gdi32 dxguid)
+target_sources(winmm_proxy PRIVATE src/legacy_api_hooks.inc)
 set_target_properties(winmm_proxy PROPERTIES
     OUTPUT_NAME "winmm"
     PREFIX ""

@@ -116,6 +116,26 @@ int wmain(int argc, wchar_t** argv) {
         return 5;
     }
 
+    std::wstring systemDdrawPath(systemDirectory, directoryLength);
+    systemDdrawPath += L"\\ddraw.dll";
+    HMODULE systemDdraw = LoadLibraryW(systemDdrawPath.c_str());
+    if (!systemDdraw || !GetProcAddress(systemDdraw, "DirectDrawCreateEx")) {
+        std::fwprintf(stderr, L"System DirectDrawCreateEx is unavailable: %lu\n", GetLastError());
+        return 11;
+    }
+
+    std::wstring systemDsoundPath(systemDirectory, directoryLength);
+    systemDsoundPath += L"\\dsound.dll";
+    HMODULE systemDsound = LoadLibraryW(systemDsoundPath.c_str());
+    FARPROC directSoundCreate8 = systemDsound ? GetProcAddress(
+        systemDsound, MAKEINTRESOURCEA(11)) : nullptr;
+    if (!directSoundCreate8) {
+        std::fwprintf(stderr, L"System DirectSound ordinal 11 (DirectSoundCreate8) is unavailable: %lu\n", GetLastError());
+        return 12;
+    }
+    std::printf("System DirectDrawCreateEx export is present.\n");
+    std::printf("System DirectSound ordinal 11 is present.\n");
+
     ExportTable proxyExports, systemExports;
     if (!ReadExportTable(proxy, proxyExports, "Proxy WinMM") ||
         !ReadExportTable(systemWinmm, systemExports, "System WinMM")) {

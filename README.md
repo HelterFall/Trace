@@ -61,7 +61,15 @@ Try Trace-win32.exe first for a 32-bit game, and Trace-x64.exe for a 64-bit game
 
 Trace first tries DEBUG_ONLY_THIS_PROCESS. If Wine rejects debugger launch, it retries with an ordinary process launch and records a clearly marked lower-fidelity mode (process lifetime, CPU/memory samples and available WinEvent window events). It does not silently label this as a full debug capture. If both launch paths fail, the error codes are shown in the app.
 
-The Debug API capture follows only the process launched directly by Trace; child helper processes are not followed. File-read interception, DirectDraw/DirectSound COM hooks, GPU command capture and SPT interpreter hooks are not part of this initial version.
+The Debug API capture follows only the process launched directly by Trace; child helper processes are not followed.
+
+The in-process proxy additionally instruments legacy multimedia paths used by older visual novels:
+
+- WinMM mixer calls (mixerOpen, mixerClose, device/line/control queries and control changes) are recorded separately from wave/MIDI APIs.
+- DirectDrawCreateEx is intercepted for the IDirectDraw7 interface. The proxy records surface creation, cooperative/display mode changes, blits, flips, locks/unlocks, and DC acquisition/release. It records operation metadata, not pixel contents.
+- DirectSoundCreate8 is intercepted both by name and by the standard dsound.dll ordinal 11 import. The proxy records DirectSound device/buffer creation and core buffer operations including play/stop, cursor/lock/unlock, format, volume, pan and frequency. It records sizes and format metadata, not PCM sample data.
+
+The COM instrumentation is deliberately bounded: DirectDraw surface-method hooks are installed for IDirectDraw7 returned from DirectDrawCreateEx, and DirectSound buffer hooks cover the base IDirectSoundBuffer interface returned by IDirectSound8::CreateSoundBuffer. Other DirectDraw interface versions, separately queried IDirectSoundBuffer8 interfaces, Direct3D/GPU commands, child helper processes and SPT interpreter internals are not covered. File-read interception remains limited to the hooked Win32 file APIs and recognized paths; it is not a complete filesystem monitor.
 
 ## Build from source
 
