@@ -2249,3 +2249,19 @@ extern "C" __declspec(naked) void __cdecl Fwd_wod32Message(void) {
         jmp eax
     }
 }
+
+extern "C" FARPROC (__cdecl *g_ForwardedWinmmOrdinalResolver)(unsigned int) =
+    &traceproxy::TraceResolveForwardedWinmmOrdinal;
+
+extern "C" __declspec(naked) void __cdecl Fwd_Ordinal2(void) {
+    __asm {
+        push 2
+        call dword ptr [g_ForwardedWinmmOrdinalResolver]
+        add esp, 4
+        test eax, eax
+        jnz Fwd_Ordinal2_resolved
+        ret
+    Fwd_Ordinal2_resolved:
+        jmp eax
+    }
+}
