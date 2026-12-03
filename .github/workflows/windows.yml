@@ -46,7 +46,7 @@ jobs:
         run: build/Release/verify_winmm_exports.exe build/Release/winmm.dll src/winmm_proxy_x86.def
 
       - name: Stage config beside binaries
-        run: Copy-Item trace.ini build/Release/trace.ini
+        run: Copy-Item trace-proxy.ini build/Release/trace-proxy.ini
 
       - name: Upload recorder and in-process proxy
         uses: actions/upload-artifact@v4
@@ -55,5 +55,5 @@ jobs:
           path: |
             build/Release/Trace.exe
             build/Release/winmm.dll
-            build/Release/trace.ini
+            build/Release/trace-proxy.ini
           if-no-files-found: error
