@@ -69,6 +69,8 @@ The proxy configuration uses the dedicated filename `trace-proxy.ini`, not the g
 
 A successful process launch alone does not prove that the game initialized or loaded the proxy.
 
+The proxy records SPT file lifecycle metadata through the hooked Win32 file APIs: `spt_module_opened`, `spt_module_seek`, `spt_module_read` and `spt_module_closed`. These records contain the module path, file offsets, requested/completed byte counts and API result codes; they do **not** contain the bytes read or decoded script text. Both `CreateFileA/W` and `SetFilePointer/SetFilePointerEx` are observed. Memory-mapped I/O, native NT file calls and asynchronous completion APIs are not yet covered, so absence of these events does not prove the module was not loaded. Text drawing capture (`CaptureText`) is disabled by default.
+
 The Debug API capture follows only the process launched directly by Trace; child helper processes are not followed.
 
 The in-process proxy additionally instruments legacy multimedia paths used by older visual novels:
