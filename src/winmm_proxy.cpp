@@ -878,7 +878,7 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
     auto fn = g_realReadFile ? g_realReadFile : ResolveProc<ReadFileFn>(L"kernel32.dll","ReadFile");
     DWORD localRead = 0;
     BOOL result = fn ? fn(handle,buffer,requested,read ? read : &localRead,overlapped) : FALSE;
-    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
+    const DWORD callError = GetLastError();
     DWORD actual = result ? (read ? *read : localRead) : 0;
     if (!path.empty()) {
         if (!overlapped && result) {
@@ -951,7 +951,7 @@ BOOL WINAPI HookSetFilePointerEx(HANDLE handle,LARGE_INTEGER distance,PLARGE_INT
     LARGE_INTEGER actualPosition{};
     PLARGE_INTEGER outputPosition = newPosition ? newPosition : &actualPosition;
     BOOL result = fn ? fn(handle,distance,outputPosition,method) : FALSE;
-    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
+    const DWORD callError = GetLastError();
     wstring path;
     bool isSpt = false;
     if (result) {
@@ -980,7 +980,7 @@ BOOL WINAPI HookSetFilePointerEx(HANDLE handle,LARGE_INTEGER distance,PLARGE_INT
 BOOL WINAPI HookCloseHandle(HANDLE handle) {
     auto fn = g_realCloseHandle ? g_realCloseHandle : ResolveProc<CloseHandleFn>(L"kernel32.dll","CloseHandle");
     BOOL result = fn ? fn(handle) : FALSE;
-    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
+    const DWORD callError = GetLastError();
     FileInfo info;
     bool tracked = false;
     if (result) {
