@@ -69,6 +69,7 @@ DWORD g_workerThreadId = 0;
 struct FileInfo {
     wstring path;
     long long offset = 0;
+    bool isSptScript = false;
 };
 mutex g_handlesMutex;
 map<HANDLE, FileInfo> g_fileHandles;
@@ -84,8 +85,10 @@ using PatBltFn = BOOL(WINAPI*)(HDC, int, int, int, int, DWORD);
 using TextOutAFn = BOOL(WINAPI*)(HDC, int, int, LPCSTR, int);
 using ExtTextOutAFn = BOOL(WINAPI*)(HDC, int, int, UINT, const RECT*, LPCSTR, UINT, const INT*);
 using CreateFileAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+using CreateFileWFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
 using SetFilePointerFn = DWORD(WINAPI*)(HANDLE, LONG, PLONG, DWORD);
+using SetFilePointerExFn = BOOL(WINAPI*)(HANDLE, LARGE_INTEGER, PLARGE_INTEGER, DWORD);
 using CloseHandleFn = BOOL(WINAPI*)(HANDLE);
 using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using DirectDrawCreateFn = HRESULT(WINAPI*)(GUID*, LPDIRECTDRAW*, IUnknown*);
@@ -109,8 +112,10 @@ PatBltFn g_realPatBlt = nullptr;
 TextOutAFn g_realTextOutA = nullptr;
 ExtTextOutAFn g_realExtTextOutA = nullptr;
 CreateFileAFn g_realCreateFileA = nullptr;
+CreateFileWFn g_realCreateFileW = nullptr;
 ReadFileFn g_realReadFile = nullptr;
 SetFilePointerFn g_realSetFilePointer = nullptr;
+SetFilePointerExFn g_realSetFilePointerEx = nullptr;
 CloseHandleFn g_realCloseHandle = nullptr;
 GetProcAddressFn g_realGetProcAddress = nullptr;
 DirectDrawCreateFn g_realDirectDrawCreate = nullptr;
@@ -325,6 +330,15 @@ void ReadConfig() {
     g_captureDirectDraw = GetPrivateProfileIntW(L"Trace", L"CaptureDirectDraw", 1, g_configPath.c_str()) != 0;
 }
 
+bool IsSptScript(const wstring& path) {
+    wstring lower = path;
+    transform(lower.begin(), lower.end(), lower.begin(), towlower);
+    const size_t slash = lower.find_last_of(L"\\/");
+    const wstring base = slash == wstring::npos ? lower : lower.substr(slash + 1);
+    const size_t dot = base.find_last_of(L'.');
+    return dot != wstring::npos && base.substr(dot) == L".spt";
+}
+
 bool IsRelevantFile(const wstring& path) {
     wstring lower = path;
     transform(lower.begin(), lower.end(), lower.begin(), towlower);
@@ -474,8 +488,10 @@ BOOL WINAPI HookPatBlt(HDC,int,int,int,int,DWORD);
 BOOL WINAPI HookTextOutA(HDC,int,int,LPCSTR,int);
 BOOL WINAPI HookExtTextOutA(HDC,int,int,UINT,const RECT*,LPCSTR,UINT,const INT*);
 HANDLE WINAPI HookCreateFileA(LPCSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE);
+HANDLE WINAPI HookCreateFileW(LPCWSTR,DWORD,DWORD,LPSECURITY_ATTRIBUTES,DWORD,DWORD,HANDLE);
 BOOL WINAPI HookReadFile(HANDLE,LPVOID,DWORD,LPDWORD,LPOVERLAPPED);
 DWORD WINAPI HookSetFilePointer(HANDLE,LONG,PLONG,DWORD);
+BOOL WINAPI HookSetFilePointerEx(HANDLE,LARGE_INTEGER,PLARGE_INTEGER,DWORD);
 BOOL WINAPI HookCloseHandle(HANDLE);
 FARPROC WINAPI HookGetProcAddress(HMODULE,LPCSTR);
 HRESULT WINAPI HookDirectDrawCreate(GUID*,LPDIRECTDRAW*,IUnknown*);
@@ -501,8 +517,10 @@ void* HookByName(const char* name) {
     if (strcmp(name, "TextOutA") == 0) return reinterpret_cast<void*>(HookTextOutA);
     if (strcmp(name, "ExtTextOutA") == 0) return reinterpret_cast<void*>(HookExtTextOutA);
     if (strcmp(name, "CreateFileA") == 0) return reinterpret_cast<void*>(HookCreateFileA);
+    if (strcmp(name, "CreateFileW") == 0) return reinterpret_cast<void*>(HookCreateFileW);
     if (strcmp(name, "ReadFile") == 0) return reinterpret_cast<void*>(HookReadFile);
     if (strcmp(name, "SetFilePointer") == 0) return reinterpret_cast<void*>(HookSetFilePointer);
+    if (strcmp(name, "SetFilePointerEx") == 0) return reinterpret_cast<void*>(HookSetFilePointerEx);
     if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void*>(HookCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void*>(HookGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void*>(HookDirectDrawCreate);
@@ -550,8 +568,10 @@ void** OriginalSlotByName(const char* name) {
     if (strcmp(name, "TextOutA") == 0) return reinterpret_cast<void**>(&g_realTextOutA);
     if (strcmp(name, "ExtTextOutA") == 0) return reinterpret_cast<void**>(&g_realExtTextOutA);
     if (strcmp(name, "CreateFileA") == 0) return reinterpret_cast<void**>(&g_realCreateFileA);
+    if (strcmp(name, "CreateFileW") == 0) return reinterpret_cast<void**>(&g_realCreateFileW);
     if (strcmp(name, "ReadFile") == 0) return reinterpret_cast<void**>(&g_realReadFile);
     if (strcmp(name, "SetFilePointer") == 0) return reinterpret_cast<void**>(&g_realSetFilePointer);
+    if (strcmp(name, "SetFilePointerEx") == 0) return reinterpret_cast<void**>(&g_realSetFilePointerEx);
     if (strcmp(name, "CloseHandle") == 0) return reinterpret_cast<void**>(&g_realCloseHandle);
     if (strcmp(name, "GetProcAddress") == 0) return reinterpret_cast<void**>(&g_realGetProcAddress);
     if (strcmp(name, "DirectDrawCreate") == 0) return reinterpret_cast<void**>(&g_realDirectDrawCreate);
@@ -605,7 +625,8 @@ void PatchThunk(IMAGE_THUNK_DATA* thunk, const char* functionName) {
             strcmp(functionName,"FillRect")==0 || strcmp(functionName,"PatBlt")==0)) &&
         (g_captureText || !(strcmp(functionName,"TextOutA")==0 || strcmp(functionName,"ExtTextOutA")==0)) &&
         (g_captureFiles || !(strcmp(functionName,"CreateFileA")==0 || strcmp(functionName,"ReadFile")==0 ||
-            strcmp(functionName,"SetFilePointer")==0)) &&
+            strcmp(functionName,"SetFilePointer")==0 || strcmp(functionName,"CreateFileW")==0 ||
+            strcmp(functionName,"SetFilePointerEx")==0)) &&
         (g_captureAudio || !(strncmp(functionName,"waveOut",7)==0 || strncmp(functionName,"mixer",5)==0 ||
             strcmp(functionName,"PlaySoundA")==0 || strcmp(functionName,"mciSendStringA")==0 ||
             strcmp(functionName,"DirectSoundCreate8")==0)) &&
@@ -779,6 +800,7 @@ HANDLE WINAPI HookCreateFileA(LPCSTR name,DWORD access,DWORD share,
     auto fn = g_realCreateFileA ? g_realCreateFileA :
         ResolveProc<CreateFileAFn>(L"kernel32.dll","CreateFileA");
     HANDLE handle = fn ? fn(name,access,share,security,creation,flags,templateFile) : INVALID_HANDLE_VALUE;
+    const DWORD callError = GetLastError();
     if (g_captureFiles && handle != INVALID_HANDLE_VALUE && handle != nullptr) {
         wstring path;
         if (name) {
@@ -786,7 +808,8 @@ HANDLE WINAPI HookCreateFileA(LPCSTR name,DWORD access,DWORD share,
             if (count > 0) { path.resize(static_cast<size_t>(count)); MultiByteToWideChar(CP_ACP,0,name,-1,path.data(),count); if(!path.empty()&&path.back()==L'\0')path.pop_back(); }
         }
         if (IsRelevantFile(path)) {
-            { lock_guard<mutex> guard(g_handlesMutex); g_fileHandles[handle] = {path,0}; }
+            const bool isSpt = IsSptScript(path);
+            { lock_guard<mutex> guard(g_handlesMutex); g_fileHandles[handle] = {path,0,isSpt}; }
             Emit("file_open",
                 "{\"path\":" + JsonQuote(WideToUtf8(path)) +
                 ",\"handle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
@@ -795,19 +818,57 @@ HANDLE WINAPI HookCreateFileA(LPCSTR name,DWORD access,DWORD share,
                 ",\"creationDisposition\":" + U64(creation) +
                 ",\"flags\":" + JsonQuote(Hex(flags)) +
                 ",\"success\":true}");
+            if (isSpt) Emit("spt_module_opened",
+                "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+                ",\"fileHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
+                ",\"desiredAccess\":" + JsonQuote(Hex(access)) +
+                ",\"creationDisposition\":" + U64(creation) + "}");
         }
     }
+    SetLastError(callError);
+    return handle;
+}
+
+HANDLE WINAPI HookCreateFileW(LPCWSTR name,DWORD access,DWORD share,
+    LPSECURITY_ATTRIBUTES security,DWORD creation,DWORD flags,HANDLE templateFile) {
+    auto fn = g_realCreateFileW ? g_realCreateFileW :
+        ResolveProc<CreateFileWFn>(L"kernel32.dll","CreateFileW");
+    HANDLE handle = fn ? fn(name,access,share,security,creation,flags,templateFile) : INVALID_HANDLE_VALUE;
+    const DWORD callError = GetLastError();
+    if (g_captureFiles && handle != INVALID_HANDLE_VALUE && handle != nullptr && name) {
+        const wstring path(name);
+        if (IsRelevantFile(path)) {
+            const bool isSpt = IsSptScript(path);
+            { lock_guard<mutex> guard(g_handlesMutex); g_fileHandles[handle] = {path,0,isSpt}; }
+            Emit("file_open",
+                "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+                ",\"handle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
+                ",\"desiredAccess\":" + JsonQuote(Hex(access)) +
+                ",\"shareMode\":" + U64(share) +
+                ",\"creationDisposition\":" + U64(creation) +
+                ",\"flags\":" + JsonQuote(Hex(flags)) +
+                ",\"success\":true}");
+            if (isSpt) Emit("spt_module_opened",
+                "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+                ",\"fileHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
+                ",\"desiredAccess\":" + JsonQuote(Hex(access)) +
+                ",\"creationDisposition\":" + U64(creation) + "}");
+        }
+    }
+    SetLastError(callError);
     return handle;
 }
 
 BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD read,LPOVERLAPPED overlapped) {
     long long offset = -1;
     wstring path;
+    bool isSpt = false;
     {
         lock_guard<mutex> guard(g_handlesMutex);
         auto found = g_fileHandles.find(handle);
         if (found != g_fileHandles.end()) {
             path = found->second.path;
+            isSpt = found->second.isSptScript;
             offset = found->second.offset;
             if (overlapped) {
                 offset = (static_cast<unsigned long long>(overlapped->OffsetHigh) << 32) | overlapped->Offset;
@@ -817,6 +878,7 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
     auto fn = g_realReadFile ? g_realReadFile : ResolveProc<ReadFileFn>(L"kernel32.dll","ReadFile");
     DWORD localRead = 0;
     BOOL result = fn ? fn(handle,buffer,requested,read ? read : &localRead,overlapped) : FALSE;
+    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
     DWORD actual = result ? (read ? *read : localRead) : 0;
     if (!path.empty()) {
         if (!overlapped && result) {
@@ -832,7 +894,17 @@ BOOL WINAPI HookReadFile(HANDLE handle,LPVOID buffer,DWORD requested,LPDWORD rea
             ",\"bytesRead\":" + U64(result ? actual : 0) +
             ",\"overlapped\":" + (overlapped ? "true":"false") +
             ",\"success\":" + (result?"true":"false") + "}");
+        if (isSpt) Emit("spt_module_read",
+            "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+            ",\"fileOffset\":" + (offset >= 0 ? to_string(offset) : "null") +
+            ",\"bytesRequested\":" + U64(requested) +
+            ",\"bytesRead\":" + U64(actual) +
+            ",\"overlapped\":" + (overlapped ? "true":"false") +
+            ",\"pending\":" + ((!result && callError == ERROR_IO_PENDING) ? "true":"false") +
+            ",\"success\":" + (result?"true":"false") +
+            ",\"error\":" + U64(callError) + "}");
     }
+    SetLastError(callError);
     return result;
 }
 
@@ -856,24 +928,74 @@ DWORD WINAPI HookSetFilePointer(HANDLE handle,LONG low,PLONG high,DWORD method) 
             newOffset = found->second.offset;
         }
     }
-    if (!path.empty()) Emit("file_seek",
-        "{\"path\":" + JsonQuote(WideToUtf8(path)) +
-        ",\"handle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
-        ",\"distanceLow\":" + to_string(low) +
-        ",\"distanceHigh\":" + (high ? to_string(highInput) : "null") +
-        ",\"moveMethod\":" + U64(method) +
-        ",\"newOffset\":" + (newOffset >= 0 ? to_string(newOffset) : "null") +
-        ",\"success\":" + ((result != INVALID_SET_FILE_POINTER || callError == NO_ERROR) ? "true" : "false") + "}");
+    if (!path.empty()) {
+        const string data = "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+            ",\"handle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) +
+            ",\"distanceLow\":" + to_string(low) +
+            ",\"distanceHigh\":" + (high ? to_string(highInput) : "null") +
+            ",\"moveMethod\":" + U64(method) +
+            ",\"newOffset\":" + (newOffset >= 0 ? to_string(newOffset) : "null") +
+            ",\"success\":" + ((result != INVALID_SET_FILE_POINTER || callError == NO_ERROR) ? "true" : "false") + "}";
+        Emit("file_seek", data);
+        bool isSpt = false;
+        { lock_guard<mutex> guard(g_handlesMutex); auto found = g_fileHandles.find(handle);
+          isSpt = found != g_fileHandles.end() && found->second.isSptScript; }
+        if (isSpt) Emit("spt_module_seek", data);
+    }
     SetLastError(callError);
     return result;
 }
+BOOL WINAPI HookSetFilePointerEx(HANDLE handle,LARGE_INTEGER distance,PLARGE_INTEGER newPosition,DWORD method) {
+    auto fn = g_realSetFilePointerEx ? g_realSetFilePointerEx :
+        ResolveProc<SetFilePointerExFn>(L"kernel32.dll","SetFilePointerEx");
+    LARGE_INTEGER actualPosition{};
+    PLARGE_INTEGER outputPosition = newPosition ? newPosition : &actualPosition;
+    BOOL result = fn ? fn(handle,distance,outputPosition,method) : FALSE;
+    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
+    wstring path;
+    bool isSpt = false;
+    if (result) {
+        lock_guard<mutex> guard(g_handlesMutex);
+        auto found = g_fileHandles.find(handle);
+        if (found != g_fileHandles.end()) {
+            path = found->second.path;
+            isSpt = found->second.isSptScript;
+            found->second.offset = outputPosition->QuadPart;
+        }
+    }
+    if (!path.empty()) {
+        const string data = "{\"path\":" + JsonQuote(WideToUtf8(path)) +
+            ",\"distance\":" + to_string(distance.QuadPart) +
+            ",\"moveMethod\":" + U64(method) +
+            ",\"newOffset\":" + to_string(outputPosition->QuadPart) +
+            ",\"success\":" + (result ? "true":"false") +
+            ",\"error\":" + U64(callError) + "}";
+        Emit("file_seek", data);
+        if (isSpt) Emit("spt_module_seek", data);
+    }
+    SetLastError(callError);
+    return result;
+}
+
 BOOL WINAPI HookCloseHandle(HANDLE handle) {
     auto fn = g_realCloseHandle ? g_realCloseHandle : ResolveProc<CloseHandleFn>(L"kernel32.dll","CloseHandle");
     BOOL result = fn ? fn(handle) : FALSE;
+    const DWORD callError = result ? ERROR_SUCCESS : GetLastError();
+    FileInfo info;
+    bool tracked = false;
     if (result) {
         lock_guard<mutex> guard(g_handlesMutex);
-        g_fileHandles.erase(handle);
+        auto found = g_fileHandles.find(handle);
+        if (found != g_fileHandles.end()) {
+            info = found->second;
+            tracked = true;
+            g_fileHandles.erase(found);
+        }
     }
+    if (tracked && info.isSptScript) Emit("spt_module_closed",
+        "{\"path\":" + JsonQuote(WideToUtf8(info.path)) +
+        ",\"fileHandle\":" + JsonQuote(Hex(reinterpret_cast<uintptr_t>(handle))) + "}");
+    SetLastError(callError);
     return result;
 }
 
