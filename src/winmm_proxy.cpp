@@ -325,7 +325,7 @@ void ReadConfig() {
     g_keyboardHookEnabled = GetPrivateProfileIntW(L"Trace", L"KeyboardHook", 0, g_configPath.c_str()) != 0;
     g_captureGdi = GetPrivateProfileIntW(L"Trace", L"CaptureGdi", 1, g_configPath.c_str()) != 0;
     g_captureFiles = GetPrivateProfileIntW(L"Trace", L"CaptureFiles", 1, g_configPath.c_str()) != 0;
-    g_captureText = GetPrivateProfileIntW(L"Trace", L"CaptureText", 1, g_configPath.c_str()) != 0;
+    g_captureText = GetPrivateProfileIntW(L"Trace", L"CaptureText", 0, g_configPath.c_str()) != 0;
     g_captureAudio = GetPrivateProfileIntW(L"Trace", L"CaptureAudio", 1, g_configPath.c_str()) != 0;
     g_captureDirectDraw = GetPrivateProfileIntW(L"Trace", L"CaptureDirectDraw", 1, g_configPath.c_str()) != 0;
 }
