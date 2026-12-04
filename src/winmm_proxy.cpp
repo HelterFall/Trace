@@ -38,6 +38,8 @@ constexpr unsigned long long kMaxTraceBytes = 256ULL * 1024ULL * 1024ULL;
 constexpr UINT_PTR kPatchTimer = 0x544;
 constexpr int kHotkeyStart = 0xF901;
 constexpr int kHotkeyStop = 0xF100;
+constexpr UINT kMsgStartSegment = WM_APP + 0x51;
+constexpr UINT kMsgStopSegment = WM_APP + 0x52;
 
 HINSTANCE g_module = nullptr;
 atomic<bool> g_recording{false};
@@ -54,6 +56,8 @@ wstring g_configPath;
 DWORD g_processId = 0;
 bool g_autoStart = false;
 bool g_hotkeys = true;
+bool g_keyboardHookEnabled = false;
+bool g_hooksArmed = false;
 bool g_captureGdi = true;
 bool g_captureFiles = true;
 bool g_captureText = true;
@@ -306,13 +310,14 @@ void StopSegment(const char* reason) {
 
 void ReadConfig() {
     g_processId = GetCurrentProcessId();
-    g_configPath = JoinPath(ExeDirectory(), L"trace.ini");
+    g_configPath = JoinPath(ExeDirectory(), L"trace-proxy.ini");
     wchar_t out[2048] = L"trace-native.jsonl";
     GetPrivateProfileStringW(L"Trace", L"OutputFile", L"trace-native.jsonl",
         out, static_cast<DWORD>(size(out)), g_configPath.c_str());
     g_outputBase = JoinPath(ExeDirectory(), out);
     g_autoStart = GetPrivateProfileIntW(L"Trace", L"AutoStart", 0, g_configPath.c_str()) != 0;
     g_hotkeys = GetPrivateProfileIntW(L"Trace", L"Hotkeys", 1, g_configPath.c_str()) != 0;
+    g_keyboardHookEnabled = GetPrivateProfileIntW(L"Trace", L"KeyboardHook", 0, g_configPath.c_str()) != 0;
     g_captureGdi = GetPrivateProfileIntW(L"Trace", L"CaptureGdi", 1, g_configPath.c_str()) != 0;
     g_captureFiles = GetPrivateProfileIntW(L"Trace", L"CaptureFiles", 1, g_configPath.c_str()) != 0;
     g_captureText = GetPrivateProfileIntW(L"Trace", L"CaptureText", 1, g_configPath.c_str()) != 0;
@@ -649,6 +654,20 @@ void PatchAllModules() {
         do { PatchModule(entry.hModule); } while (Module32NextW(snapshot, &entry));
     }
     CloseHandle(snapshot);
+}
+
+void ArmHooks() {
+    if (g_hooksArmed) return;
+
+    // Do not rewrite the game's import tables during its loader/startup phase.
+    // For manual capture, this is called on the first F9 after the user has
+    // confirmed that the application has reached its normal UI.
+    PatchAllModules();
+    g_hooksArmed = true;
+    if (!SetTimer(nullptr, kPatchTimer, 500, nullptr)) {
+        Emit("proxy_patch_timer_unavailable",
+            "{\"error\":" + U64(GetLastError()) + "}");
+    }
 }
 
 #include "legacy_api_hooks.inc"
@@ -1207,8 +1226,10 @@ extern "C" MCIERROR WINAPI Trace_mciSendCommandA(MCIDEVICEID id, UINT command, D
 LRESULT CALLBACK KeyboardProc(int code, WPARAM key, LPARAM data) {
     if (code == HC_ACTION && (key == WM_KEYDOWN || key == WM_SYSKEYDOWN)) {
         const auto* info = reinterpret_cast<KBDLLHOOKSTRUCT*>(data);
-        if (info && info->vkCode == VK_F9) StartSegment("hotkey_f9");
-        if (info && info->vkCode == VK_F10) StopSegment("hotkey_f10");
+        if (info && info->vkCode == VK_F9)
+            PostThreadMessageW(g_workerThreadId, kMsgStartSegment, 0, 0);
+        if (info && info->vkCode == VK_F10)
+            PostThreadMessageW(g_workerThreadId, kMsgStopSegment, 0, 0);
     }
     return CallNextHookEx(g_keyboardHook, code, key, data);
 }
@@ -1217,27 +1238,40 @@ DWORD WINAPI WorkerThread(void*) {
     g_workerThreadId = GetCurrentThreadId();
     ReadConfig();
     g_workerReady = true;
-    PatchAllModules();
+
+    // Register only the requested hotkey handlers at load time. Import-table
+    // patching is deferred until AutoStart or the first F9, avoiding broad
+    // in-process changes while an older game is still initializing.
     if (g_hotkeys) {
-        g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, g_module, 0);
+        if (g_keyboardHookEnabled)
+            g_keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardProc, g_module, 0);
         RegisterHotKey(nullptr, kHotkeyStart, MOD_NOREPEAT, VK_F9);
         RegisterHotKey(nullptr, kHotkeyStop, MOD_NOREPEAT, VK_F10);
     }
-    SetTimer(nullptr, kPatchTimer, 500, nullptr);
-    if (g_autoStart) StartSegment("config_autostart");
+    if (g_autoStart) {
+        StartSegment("config_autostart");
+        if (g_recording.load()) ArmHooks();
+    }
 
     MSG message{};
     while (!g_shutdown.load() && GetMessageW(&message, nullptr, 0, 0) > 0) {
-        if (message.message == WM_HOTKEY) {
-            if (message.wParam == kHotkeyStart) StartSegment("hotkey_f9");
-            else if (message.wParam == kHotkeyStop) StopSegment("hotkey_f10");
+        if (message.message == WM_HOTKEY && message.wParam == kHotkeyStart) {
+            StartSegment("hotkey_f9");
+            if (g_recording.load()) ArmHooks();
+        } else if (message.message == WM_HOTKEY && message.wParam == kHotkeyStop) {
+            StopSegment("hotkey_f10");
+        } else if (message.message == kMsgStartSegment) {
+            StartSegment("keyboard_hook_f9");
+            if (g_recording.load()) ArmHooks();
+        } else if (message.message == kMsgStopSegment) {
+            StopSegment("keyboard_hook_f10");
         } else if (message.message == WM_TIMER && message.wParam == kPatchTimer) {
-            PatchAllModules();
+            if (g_hooksArmed) PatchAllModules();
         }
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
-    KillTimer(nullptr, kPatchTimer);
+    if (g_hooksArmed) KillTimer(nullptr, kPatchTimer);
     UnregisterHotKey(nullptr, kHotkeyStart);
     UnregisterHotKey(nullptr, kHotkeyStop);
     if (g_keyboardHook) UnhookWindowsHookEx(g_keyboardHook);

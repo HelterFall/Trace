@@ -638,8 +638,8 @@ struct App {
             std::wstring traceDirectory(traceExePath);
             const size_t traceSlash = traceDirectory.find_last_of(L"\\/");
             traceDirectory = traceSlash == std::wstring::npos ? L"." : traceDirectory.substr(0, traceSlash);
-            const std::wstring configSource = traceDirectory + L"\\trace.ini";
-            const std::wstring configDestination = workingDirectory + L"\\trace.ini";
+            const std::wstring configSource = traceDirectory + L"\\trace-proxy.ini";
+            const std::wstring configDestination = workingDirectory + L"\\trace-proxy.ini";
             if (GetFileAttributesW(configSource.c_str()) != INVALID_FILE_ATTRIBUTES &&
                 GetFileAttributesW(configDestination.c_str()) == INVALID_FILE_ATTRIBUTES) {
                 proxyConfigCopied = CopyFileW(configSource.c_str(), configDestination.c_str(), TRUE) != FALSE;
@@ -731,8 +731,8 @@ struct App {
 
         if (proxyConfigCopied) {
             writer->Emit("native_proxy_config_deployed",
-                "{\"destinationPath\":" + JsonQuote(ToUtf8(workingDirectory + L"\\trace.ini")) +
-                ",\"note\":\"Existing game trace.ini files are never overwritten.\"}");
+                "{\"destinationPath\":" + JsonQuote(ToUtf8(workingDirectory + L"\\trace-proxy.ini")) +
+                ",\"note\":\"Trace uses a dedicated config filename to avoid colliding with a game's own trace.ini.\"}");
         }
         if (!proxySource.empty()) {
             writer->Emit("native_proxy_deployment_requested",

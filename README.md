@@ -63,7 +63,11 @@ Trace detects the standard Wine runtime through the Wine-specific `wine_get_vers
 
 If the Wine export is hidden or the debugger fails at runtime with `ERROR_INVALID_HANDLE`, Trace records the error, attempts to detach, and switches to process/window sampling when the debugger reports that no valid debug handle exists. Other debugger errors remain visible in the log rather than being silently described as full capture.
 
-The process/window sampler records process lifetime, CPU/memory samples and available WinEvent window events. The in-process `winmm.dll` proxy is independent of the external Debug API and can still record its configured WinMM, DirectDraw, DirectSound, GDI and file events when the game loads the proxy successfully. Proxy recording is controlled separately by `trace.ini` (including `AutoStart` or F9/F10 hotkeys). A successful process launch alone does not prove that the game initialized or loaded the proxy.
+The process/window sampler records process lifetime, CPU/memory samples and available WinEvent window events. The in-process `winmm.dll` proxy is independent of the external Debug API and can still record its configured WinMM, DirectDraw, DirectSound, GDI and file events when the game loads the proxy successfully.
+
+The proxy configuration uses the dedicated filename `trace-proxy.ini`, not the generic `trace.ini`, to avoid colliding with a game's own configuration. With the default `AutoStart=0`, the proxy does **not** patch the game's import tables during startup. It registers F9/F10 hotkeys and waits; pressing F9 opens the JSONL segment and only then arms the API hooks. The optional low-level keyboard hook is disabled by default (`KeyboardHook=0`); ordinary `RegisterHotKey` handling is used. Set `AutoStart=1` only when startup-time instrumentation is specifically required, because that mode arms hooks as soon as the proxy loads.
+
+A successful process launch alone does not prove that the game initialized or loaded the proxy.
 
 The Debug API capture follows only the process launched directly by Trace; child helper processes are not followed.
 
